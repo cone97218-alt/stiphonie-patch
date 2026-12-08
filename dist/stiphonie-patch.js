@@ -1,4 +1,4 @@
-﻿/* ============================================================================
+/* ============================================================================
  * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
@@ -54,7 +54,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.4.1';
+  const VERSION = '1.4.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -696,10 +696,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /** 和扩展一致：语音关着、或正文的声波被隐藏时，楼层不会有语音标记 */
+  let lastVoicesOn = null;
   function voicesOn() {
     const s = ttsSettings();
-    if (!s) return false;
-    return s.general?.voiceEnabled !== false && s.general?.hideStoryWaves !== true;
+    const on = !!s && s.general?.voiceEnabled !== false && s.general?.hideStoryWaves !== true;
+    // 开关变了（用户在设置里点的，不会有消息事件）→ 索引作废
+    if (on !== lastVoicesOn) { lastVoicesOn = on; indexDirty = true; }
+    return on;
   }
 
   function formatsNow() {
@@ -949,7 +952,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
       injectCSS();                                   // 一开始 head 还没解析出来时，这里补上
-      if (!observe() && tries++ < 100) return setTimeout(boot, 100);
+      if (!observe()) {
+        if (tries++ < 100) return setTimeout(boot, 100);
+        console.warn(TAG, '等不到 #chat：补丁没跑起来（脚本可能在 iframe 里，或这版酒馆的结构不一样）');
+        return;
+      }
       pass(true);
       setTimeout(() => pass(true), 400);
       setTimeout(() => pass(), 1200);
