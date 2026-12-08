@@ -1,4 +1,4 @@
-﻿# ST-iPhonie 补丁 · stiphonie-patch
+# ST-iPhonie 补丁 · stiphonie-patch
 
 给「小手机」（[ST-iPhonie](https://github.com/hey8v0/ST-iPhonie)）打的几处覆盖式修正，用**酒馆助手（JS-Slash-Runner）脚本**的形式加载，不改插件本体、不会随插件更新失效。
 
@@ -8,6 +8,7 @@
 | ② | 保留原文引号 | 原文用 `「」『』""`，显示就还是它们，不再被统一成 `“”` |
 | ③ | 正文原样 | 对白怎么写就怎么显示（`「hello」（你好）`），声波跟在后面；不再被插件换成“译文”再多显示一遍 |
 | ④ | 工具按钮归位 | 每层楼右侧的「小手机工具」收进酒馆原生的 `⋯ 更多` 菜单，并去掉菜单里的「生图 / 配图」 |
+| ⑤ | 隐藏楼层可用 | 隐藏（`is_system`）的旧楼也能生成配音；它的声道不再显示成 `<i-tts>` 原文，而是正常画出声波 |
 
 > 想让引号里只留中文译文（`「hello」（你好）` → `“你好”`），把 `bilingual.fixPreceding` 打开即可；默认关，因为多数人想看见原文。
 
@@ -36,6 +37,7 @@ waves:     { enabled, scale, smoothMs, easing, staggerMs, readyDot, playedLine }
 quotes:    { enabled, keepCurly }
 bilingual: { enabled, keepOriginal, dedupeParen, fixPreceding }
 tools:     { enabled, iconScale, hideDrawInMenu }
+hiddenVoice: { enabled, write, render }
 debug:     false
 ```
 
@@ -46,8 +48,33 @@ debug:     false
 - `quotes.keepCurly`：原文就是弯引号时要不要也保持（`false` 会统一成直角引号，一般不用动）
 - `tools.enabled: false`：工具按钮留在原来的位置
 - `tools.hideDrawInMenu: false`：把「生图 / 配图」放回菜单（默认屏蔽）
+- `hiddenVoice.enabled: false`：完全回到插件原样（隐藏楼层不能配音，也不画声波）
+- `hiddenVoice.write: false`：只保留「声波显示」那部分，不碰隐藏标记（零风险）
+- `hiddenVoice.render: false`：只保留「能配音」，隐藏楼层里仍然显示标签原文
 
 改完保存脚本、刷新页面生效。
+
+## 隐藏楼层（`is_system`）为什么原来不能用
+
+插件有五处把这个字段当成“不是活着的回复”，所以不是拆掉一处就能通的：
+
+| 位置 | 行为 |
+|---|---|
+| `host-pictures.js:928` `voiceMessage()` | 直接 `throw Error('这层楼不是角色的回复')` ← 你看到的那句 |
+| `host-pictures.js:329` `planReply()` | 静默 `return {voiced:0,pictured:0}`，不报错 |
+| `core/reply-revision.js:11` | 事务校验每次都重新判 `is_system`，标签写回前就中止 |
+| `host-pictures.js:454` / `index.js:82` | 「回复后单独配音」「提前挑音色」跳过隐藏楼层 |
+| `index.js:908-912` | 两个格式化钩子见到 `meta.isSystem` 就原样返回 → 声波从来不画，标签以 `<i-tts>…</i-tts>` 原文显示 |
+
+**补丁怎么做**：点「整楼生成语音 / 重新标注台词」时，先在内存里把这层楼的标记临时改成“未隐藏”，
+让插件正常发请求、写标签、`saveChat()`；写完（或失败）后约 1 秒自动改回隐藏，并**再保存一次**。
+中途关掉页面/崩溃时，`localStorage` 里的恢复记录会在下次打开（或切回那个聊天）时自动补上。
+
+- 隐藏楼层**已经有标签**时点「整楼生成语音」只是合成音频、不改正文，补丁不会动隐藏标记。
+- 声波显示用的是**同步假渲染**：改标记 → `updateMessageBlock()`（同步、不存盘）→ 立刻改回。
+  中间没有 `await`，聊天文件和模型都看不到这个瞬间。
+- 第一次使用会弹一次确认框说明这件事，之后不再问。
+- 觉得那 1~2 秒的窗口不能接受，把 `hiddenVoice.write` 关掉即可，只留零风险的显示修复。
 
 ## 插件是怎么认出「这是一句台词」的
 
@@ -70,6 +97,7 @@ debug:     false
 | ② 引号 | 渲染后读原始正文，还原译文最外层引号 | DOM 文字节点 |
 | ③ 双语 | 显示层去掉重复括号 | `.sttts-translation` |
 | ④ 工具按钮 | 把 `[data-sttts-tools]` 搬进 `.extraMesButtons` | 消息楼层 DOM |
+| ⑤ 隐藏楼层 | 配音前临时取消隐藏（写完改回并再存一次）；显示用同步假渲染重画一次 | 聊天消息对象 + DOM |
 
 ② 必须改代码的原因：插件 `core/protocol.js` 的 `repaired()` 会先把 `「」『』""` 统一成 `“”`，`renderDialogue()` 又硬编码 `'“' + 译文 + '”'`，提示词层面改不动。
 
@@ -89,6 +117,8 @@ if (api?.apiVersion >= 5) {
 
 - `hasFloorVoice(mesId)`：这一楼会不会被渲染出语音按钮。`is_user` / `is_system` 的楼层永远 `false`；
   「正文语音」关着、或「隐藏正文点击按钮」开着时，也和页面保持一致地返回 `false`。
+  （注意：⑤ 让隐藏楼层在**页面上**重新画出了声波，但这个接口按已发布的约定仍然对隐藏楼层返回 `false`；
+  需要区分的话可以用 `mesId >= 0 && !ctx.chat[mesId].is_system` 自己判断。）
 - `getVoicedFloors({from, to})`：批量版本。首次调用会建一次索引（跳过没有标签的楼层），之后走缓存；
   楼层被编辑/滑动/删除、切换聊天时会自动失效，下次查询重建。
 - `getFloorVoiceState(mesId)`：`cached` 只对**页面上已经渲染过、并且已生成过语音**的楼层为 `true`
@@ -113,10 +143,13 @@ window.addEventListener('st-iphoni:voice-changed', e => e.detail.mesIds);
 - 每层只取一次原始正文（引号还原和「正文原样」共用）。
 - window.stIphonie 的兼容层按原始对象缓存（WeakMap），读多少次都只包一次。
 - 楼层语音索引在楼层编辑时增量更新，只有换聊天才整本重建。
+- ⑤ 每层只多一次 `is_system` 属性判断；只有「隐藏 + 正文里有标签 + 还没画出声波」的楼层才会多一次同步重画，同一层 800ms 内不重复。普通楼层零开销。
 
 ## 已知限制
 
 - 工具按钮找不到 `.extraMesButtons` 容器时会退回原位（不会丢按钮）。如果你那版酒馆的类名不同，改 `extraHolder()` 里的选择器即可。
+- 隐藏楼层生成配音时，那 1~2 秒里楼层是“未隐藏”的：**如果正好在这期间发一条消息**，它会被带进模型上下文。概率极低但存在，介意就关 `hiddenVoice.write`。
+- 群聊里 `saveChat()` 本身会抛错。恢复隐藏的那次保存失败时，恢复记录会留着，下次打开再补一次。
 - ②③ 只处理插件画出来的 `.sttts-translation`；关掉「正文语音」时的纯文本渲染不处理。
 - 双语规则写进预设后，脚本的 `dedupeParen` 可以留着当保险，也可以关掉。
 

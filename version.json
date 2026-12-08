@@ -1,11 +1,11 @@
-﻿{
-  "version": "1.4.3",
+{
+  "version": "1.5.0",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
-    "性能：菜单兜底扫描从「每遍整页查」改成「两秒最多一次、只看 body 直接子节点」",
-    "修正：语音开关变化后索引失效",
-    "移除对配音请求的改写；默认不包 fetch"
+    "新增：隐藏楼层（is_system）也能生成配音——配音前临时取消隐藏，写完自动改回并再保存一次；中途关页面下次打开自动补回",
+    "新增：隐藏楼层的台词标签不再显示成 <i-tts> 原文，会和普通楼层一样画出声波（同步假渲染，不存盘）",
+    "开关：OPTIONS.hiddenVoice.enabled / .write / .render，关掉即回到插件原样"
   ]
 }

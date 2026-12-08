@@ -1,4 +1,4 @@
-﻿/* ============================================================================
+/* ============================================================================
  * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
@@ -7,6 +7,7 @@
  *   ② 引号保留     原文用「」『』""，正文里就还显示「」『』""，不再被统一成 “”
  *   ③ 双语去重     「外语（中文）」的对白，不再显示成「中文（中文）」
  *   ④ 工具按钮     把每层楼右侧的“小手机工具”收进酒馆原生的「⋯ 更多」菜单里
+ *   ⑤ 隐藏楼层     隐藏（is_system）的楼也能生成配音，声波也重新显示出来（见 ④-3）
  *
  * 用法：酒馆 → 扩展 → 酒馆助手 →「脚本」→ + 脚本 → 整段粘进来 → 保存 → 刷新页面。
  * 不想要某一项：把它在 OPTIONS 里关掉即可；整套停用就直接停用脚本。
@@ -44,6 +45,13 @@
       iconScale: 0.8,                         // 收进去以后图标缩小一点
       hideDrawInMenu: true,                   // 菜单里不显示「生图 / 配图」（含给选中文字生图）
     },
+    // 隐藏楼层（is_system）：允许生成配音，并让它的声波显示回来
+    //   · 关掉就完全回到插件原样：隐藏楼层不能再配音，声波也不画
+    hiddenVoice: {
+      enabled: true,
+      write: true,                            // 点「整楼生成语音 / 重新标注台词」时临时取消隐藏（写完自动恢复）
+      render: true,                           // 隐藏楼层里已有的标签也画成声波（同步假渲染，不存盘）
+    },
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
     // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着时连 fetch 都不包）
     captureVoice: false,
@@ -54,7 +62,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.4.3';
+  const VERSION = '1.5.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -452,6 +460,189 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     }
   }
 
+  /* ------------------------------------------------------------------ *
+   * ④-3 隐藏楼层：允许配音，并把声波显示回来
+   *
+   * 插件为什么拦（五处都把 is_system 当成“不是活着的回复”，所以拆一处没用）：
+   *   host-pictures.js:928  voiceMessage() 直接 throw「这层楼不是角色的回复」
+   *   host-pictures.js:329  planReply()    静默 return 0（不报错，什么都不做）
+   *   core/reply-revision.js:11  事务校验每次都重新判 is_system，写回前就中止
+   *   host-pictures.js:454 / index.js:82   自动配音、提前挑音色时静默跳过
+   *   index.js:908-912  两个格式化钩子见到 meta.isSystem 就原样返回 →
+   *                     隐藏楼层从来不渲染声波，标签以 <i-tts>…</i-tts> 原文显示
+   *
+   * 这个动作要改写正文并 saveChat()，所以“只改内存不落盘”做不到：插件自己会存。
+   * 做法：点配音时把标记临时改成“未隐藏”，写完保存后立刻改回再存一次；
+   *      中途关页面靠 localStorage 里的恢复记录，下次打开补存。
+   * 显示则用一次同步的“假渲染”：改标记 → updateMessageBlock（同步、不存盘）
+   *      → 立刻改回。中间没有 await，模型和聊天文件都看不到。
+   * ------------------------------------------------------------------ */
+  const HIDDEN_KEY = 'stipn.hiddenVoice';
+  const HIDDEN_ACK = 'stipn.hiddenVoiceAck';
+  const HIDDEN_ITEMS = [/生成语音/, /标注台词/];
+  const HIDDEN_END = /整楼语音未完成|已准备 \d+ 句语音|这层的语音已就绪|这层台词还没有配置音色|未匹配到正文台词|这层楼里没有找到台词|这层还没有可配音的台词|楼层内容已变化|已写入并保存正文|配好了 \d+ 句台词/;
+  const hiddenDrawn = new Map();
+  let lastMesid = -1, unhideJob = null, unhideTimer = 0;
+
+  const hiddenOn = () => OPTIONS.hiddenVoice?.enabled !== false;
+  const chatIdNow = c => String(c?.getCurrentChatId?.() ?? c?.chatId ?? '');
+  const hasVoiceTags = id => /<(?:i-tts|tts)(?=[\s/>])/i.test(String(liveCtx()?.chat?.[id]?.mes ?? ''));
+
+  function recGet() { try { return JSON.parse(top.localStorage.getItem(HIDDEN_KEY) || 'null'); } catch { return null; } }
+  function recSet(v) {
+    try { v ? top.localStorage.setItem(HIDDEN_KEY, JSON.stringify(v)) : top.localStorage.removeItem(HIDDEN_KEY); } catch { /* 无痕模式 */ }
+  }
+
+  /** 第一次先说明一次：这一步会往正文里写字，而且会临时动到隐藏标记 */
+  function askUnhideOnce() {
+    if (typeof top.confirm !== 'function') return true;
+    try { if (top.localStorage.getItem(HIDDEN_ACK)) return true; } catch { /* 无痕模式 */ }
+    const ok = top.confirm('这层楼是隐藏的（酒馆不会把它发给模型）。\n\n'
+      + '配音要往正文里写台词标签，插件对隐藏楼层一律拒绝，所以这次会先临时取消隐藏，写完保存后立刻改回。\n\n'
+      + '万一中途关掉页面，下次打开会自动改回隐藏。继续吗？');
+    if (ok) { try { top.localStorage.setItem(HIDDEN_ACK, '1'); } catch { /* 忽略 */ } }
+    return !!ok;
+  }
+
+  /** 点「整楼生成语音 / 重新标注台词」之前：把这层楼的隐藏标记临时摘掉 */
+  function beginUnhide(id) {
+    const c = liveCtx(), m = c?.chat?.[id];
+    if (!m || !m.is_system) return true;            // 本来就没隐藏：插件自己会跑
+    if (unhideJob) return true;                     // 已经有一单在跑
+    if (OPTIONS.hiddenVoice?.write === false) return false;
+    if (!askUnhideOnce()) return false;
+    m.is_system = false;
+    unhideJob = {id, chat: chatIdNow(c), body: String(m.mes ?? ''), since: Date.now(), changed: 0, msg: m};
+    recSet({chat: unhideJob.chat, id, at: Date.now()});
+    try { top.toastr?.info?.('这层楼是隐藏的：先临时取消隐藏，配音写完会自己改回', '小手机·补丁', {timeOut: 5000}); } catch { /* 忽略 */ }
+    clearInterval(unhideTimer);
+    unhideTimer = top.setInterval(tickUnhide, 250);
+    return true;
+  }
+
+  function tickUnhide() {
+    const job = unhideJob;
+    if (!job) return;
+    const c = liveCtx();
+    if (chatIdNow(c) !== job.chat) return void endUnhide(false, true);   // 换聊天了：内存改回，记录留着
+    const m = c.chat?.[job.id];
+    if (!m) return void endUnhide(false, true);
+    if (m.is_system) return void endUnhide(false);                      // 已经是隐藏了
+    const body = String(m.mes ?? '');
+    if (body !== job.body) { job.body = body; job.changed = Date.now(); job.msg = m; }
+    if (job.changed && Date.now() - job.changed > 1200) return void endUnhide(true);   // 写完且稳住了
+    if (Date.now() - job.since > 90000) endUnhide(true);                // 兜底：不可能一直不隐藏
+  }
+
+  /** save：要不要再存一次（把楼层改回隐藏）；keep：换聊天时把恢复记录留着 */
+  async function endUnhide(save, keep = false) {
+    const job = unhideJob;
+    if (!job) return;
+    unhideJob = null;
+    clearInterval(unhideTimer); unhideTimer = 0;
+    const c = liveCtx();
+    const m = (chatIdNow(c) === job.chat ? c.chat?.[job.id] : null) || job.msg;
+    try { if (m && !m.is_system) m.is_system = true; } catch { /* 忽略 */ }
+    if (keep) return;
+    if (!save) return void recSet(null);
+    try { await c?.saveChat?.(); recSet(null); } catch { /* 群聊/临时聊天存不了：记录留着，下次打开再补 */ }
+  }
+
+  /** 上次没来得及改回隐藏：打开页面、切回这个聊天时补上 */
+  async function recoverHidden() {
+    const r = recGet();
+    if (!r || !r.chat) return;
+    const c = liveCtx();
+    if (!c || chatIdNow(c) !== String(r.chat)) return;      // 不是那个聊天：先留着记录
+    const m = c.chat?.[r.id];
+    if (!m) return void recSet(null);
+    if (m.is_system) return void recSet(null);
+    m.is_system = true;
+    try {
+      await c.saveChat?.();
+      recSet(null);
+      try { top.toastr?.info?.('上次给隐藏楼层配音时没来得及改回，已经补上了', '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
+    } catch { /* 存不了就留着记录 */ }
+  }
+
+  /** 隐藏楼层也要有波：同步地“当作没隐藏”重画一次（没有 await，不存盘） */
+  function drawHidden(mes) {
+    if (!hiddenOn() || OPTIONS.hiddenVoice?.render === false) return;
+    if (mes.querySelector('[data-sttts-line]')) return;                  // 已经有波了
+    if (mes.querySelector('.edit_textarea,#curEditTextarea')) return;    // 正在编辑，不动
+    const id = Number(mes.getAttribute('mesid'));
+    const c = liveCtx(), m = c?.chat?.[id];
+    if (!m?.is_system) return;
+    const raw = rawOf(mes);
+    if (!/<(?:i-tts|tts)(?=[\s/>])/i.test(raw)) return;                  // 没有标签就不用画
+    const last = hiddenDrawn.get(id);
+    if (last && last.raw === raw && Date.now() - last.at < 800) return;  // 别和插件自己的重画打架
+    hiddenDrawn.set(id, {raw, at: Date.now()});
+    m.is_system = false;
+    try { c.updateMessageBlock?.(id, m); } catch { /* 忽略 */ }
+    finally { try { m.is_system = true; } catch { /* 忽略 */ } }
+  }
+
+  /** 插件说完了（成功或失败）就把隐藏标记收回去，别一直挂着 */
+  function watchNotices() {
+    const t = top.toastr;
+    if (!t || typeof t.info !== 'function' || t.info.__stipnWatch) return;
+    const original = t.info.bind(t);
+    const patched = (message, ...rest) => {
+      try { if (unhideJob && HIDDEN_END.test(String(message ?? ''))) setTimeout(() => endUnhide(true), 900); } catch { /* 忽略 */ }
+      return original(message, ...rest);
+    };
+    patched.__stipnWatch = true;
+    try {
+      t.info = patched;
+      cleanups.push(() => { try { if (t.info === patched) t.info = original; } catch { /* 忽略 */ } });
+    } catch { /* 忽略 */ }
+  }
+
+  function installHiddenVoice() {
+    if (!hiddenOn()) return;
+    const remember = event => {
+      const mes = event.target?.closest?.('.mes[mesid]');
+      if (mes) lastMesid = Number(mes.getAttribute('mesid'));
+    };
+    // 菜单项自己的 click 监听在按钮上（冒泡），document 捕获比它早一步：标记能在插件读之前改掉
+    const onClick = event => {
+      const item = event.target?.closest?.('.sttts-context-menu button[role="menuitem"]');
+      if (!item) return;
+      if (!HIDDEN_ITEMS.some(re => re.test((item.textContent || '').trim()))) return;
+      const id = lastMesid, m = liveCtx()?.chat?.[id];
+      if (!Number.isFinite(id) || id < 0 || !m?.is_system) return;
+      // 这层已经有台词标签时，「整楼生成语音」只合成、不改正文，根本不需要动隐藏标记
+      if (/生成语音/.test((item.textContent || '').trim()) && hasVoiceTags(id)) return;
+      if (!beginUnhide(id)) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    // 页面要关了：先把标记改回内存里（存不上就靠下次打开时的恢复记录）
+    const onHide = () => {
+      const job = unhideJob;
+      if (!job) return;
+      unhideJob = null;
+      clearInterval(unhideTimer); unhideTimer = 0;
+      try { if (job.msg && !job.msg.is_system) job.msg.is_system = true; } catch { /* 忽略 */ }
+    };
+    doc.addEventListener('pointerdown', remember, true);
+    doc.addEventListener('click', onClick, true);
+    top.addEventListener('pagehide', onHide);
+    cleanups.push(() => {
+      doc.removeEventListener('pointerdown', remember, true);
+      doc.removeEventListener('click', onClick, true);
+      top.removeEventListener('pagehide', onHide);
+      clearInterval(unhideTimer); unhideTimer = 0;
+      if (unhideJob) endUnhide(true);
+    });
+    watchNotices();
+    const es = ctx?.eventSource, et = ctx?.eventTypes;
+    if (es && et?.CHAT_CHANGED) {
+      const fn = () => { recoverHidden(); };
+      try { es.on(et.CHAT_CHANGED, fn); cleanups.push(() => es.removeListener(et.CHAT_CHANGED, fn)); } catch { /* 忽略 */ }
+    }
+    recoverHidden();
+  }
+
   /** 自检：控制台 __stiphoniePatch.diagnose() */
   function diagnose() {
     const info = {
@@ -467,6 +658,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       打开的菜单: doc.querySelectorAll('.sttts-context-menu').length,
       语音索引: proto ? '扩展自己的 protocol.js' : '内置简化判断',
       有语音的楼层: getVoicedFloors().length,
+      隐藏层配音: OPTIONS.hiddenVoice?.enabled !== false,
+      待恢复的隐藏: recGet(),
     };
     console.info(TAG + ' 自检', info);
     if (top.toastr) top.toastr.info('v' + VERSION + ' · 楼层 ' + info.楼层数 + ' · 按钮 ' + info.插件工具按钮 + ' · 已搬 ' + info.已搬进更多, '小手机补丁', { timeOut: 8000 });
@@ -508,6 +701,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (const mes of list) {
       try {
         placeTool(mes);
+        if (mes.getAttribute('is_system') === 'true') drawHidden(mes);   // 隐藏楼层也要有波（同步假渲染）
         const hasLines = !!mes.querySelector('.sttts-utterance');
         if (hasLines) {
           const raw = rawOf(mes);                            // 一次，两个修正共用
@@ -952,6 +1146,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     injectCSS();
     listenEvents();
     watchMenus();
+    installHiddenVoice();
     captureVoice();
     installFormatter();
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
@@ -972,6 +1167,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         OPTIONS.quotes.enabled && '引号保留',
         OPTIONS.bilingual.enabled && '双语去重',
         OPTIONS.tools.enabled && ('工具按钮进「更多」' + (OPTIONS.tools.hideDrawInMenu ? '（菜单里去掉生图）' : '')),
+        OPTIONS.hiddenVoice?.enabled !== false && '隐藏楼层可配音',
       ].filter(Boolean).join(' · '));
       try {
         const seen = top.localStorage.getItem('stipn.patch.version');
