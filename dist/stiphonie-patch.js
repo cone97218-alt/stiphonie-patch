@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.0';
+  const VERSION = '1.19.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -441,7 +441,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * ------------------------------------------------------------------ */
   const stageLog = new Map();          // mesId -> {阶段: {len, span, bare}}
   const SPAN_OK = /<span[^>]*sttts/i;
-  const BARE_TAG = /span class="sttts-/i;
+  /** 真正的“标签被吃成纯文本”：出现 span class="sttts-…" 但前面不是 < */
+  function hasBareTag(text) {
+    const s = String(text ?? '');
+    if (!s.includes('span class="sttts-')) return false;
+    for (let i = s.indexOf('span class="sttts-'); i >= 0; i = s.indexOf('span class="sttts-', i + 1)) {
+      if (s[i - 1] !== '<') return true;
+    }
+    return false;
+  }
 
   /** 从那段坏文本的属性里取出可见文字（和 buildChip 用的同一套规则） */
   function chipLabel(attrs) {
@@ -508,7 +516,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             if (!Number.isFinite(id) || id < 0) return text;
             const str = String(text ?? '');
             const rec = stageLog.get(id) || {};
-            rec[name] = {len: str.length, span: SPAN_OK.test(str), bare: BARE_TAG.test(str)};
+            rec[name] = {len: str.length, span: SPAN_OK.test(str), bare: hasBareTag(str)};
             if (stageLog.size > 300) stageLog.clear();
             stageLog.set(id, rec);
           } catch { /* 忽略 */ }
@@ -538,7 +546,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       let rec = stageLog.get(id);
       const box = mes.querySelector('.mes_text');
       let text = String(box?.textContent || '');
-      let bare = BARE_TAG.test(text);
+      let bare = hasBareTag(text);
       if (!rec && bare) {
         // 加载前就渲染好的楼层：强制重画一次，让探针抓到过程（重画期间先不修）
         try {
@@ -548,7 +556,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         finally { repairHold = false; }
         rec = stageLog.get(id);
         text = String(box?.textContent || '');
-        bare = BARE_TAG.test(text);
+        bare = hasBareTag(text);
       }
       const domSpan = box ? SPAN_OK.test(box.innerHTML) : false;
       const chips = box ? box.querySelectorAll('[data-sttts-line],[data-sttts-sound],[data-sttts-bgm],[data-sttts-pic]').length : 0;
@@ -557,19 +565,19 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       for (const [stage, v] of Object.entries(rec || {})) {
         rows.push('  ' + stage + ' 长度=' + v.len + ' 有标签=' + (v.span ? '是' : '否') + ' 已变纯文本=' + (v.bare ? '是' : '否'));
       }
-      const at = text.search(BARE_TAG);
+      const at = text.indexOf('span class="sttts-');
       let where = '';
       if (bare) {
         try {
           const walker = doc.createTreeWalker(box, 4);
           for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-            if (BARE_TAG.test(String(n.nodeValue || ''))) { where = whereNode(n); break; }
+            if (hasBareTag(String(n.nodeValue || ''))) { where = whereNode(n); break; }
           }
         } catch { /* 忽略 */ }
       }
       const src = String(liveCtx()?.chat?.[id]?.mes ?? '');
       const srcTag = /<(?:sfx|ambience|bgm)\b/i.test(src) || SPAN_OK.test(src);
-      const srcBare = BARE_TAG.test(src);
+      const srcBare = hasBareTag(src);
       lines.push('第 ' + id + ' 楼：' + (bare ? 'DOM 里已经是纯文本' : 'DOM 正常')
         + '（正常按钮 ' + chips + ' 个）'
         + (where ? '\n  坏文字所在容器：' + where : '')
@@ -577,7 +585,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         + (() => {
             const d = liveCtx()?.chat?.[id]?.extra?.display_text;
             if (typeof d !== 'string' || !d) return '\n  display_text：没有';
-            return '\n  display_text：有（长度 ' + d.length + '）已变纯文本=' + (BARE_TAG.test(d) ? '是' : '否');
+            return '\n  display_text：有（长度 ' + d.length + '）已变纯文本=' + (hasBareTag(d) ? '是' : '否');
           })()
         + (rows.length ? '\n' + rows.join('\n') : '\n  （没有阶段记录：这层可能是缓存重画的）')
         + (domSpan ? '\n  DOM 里还有 sttts 标签' : '')

@@ -1,1 +1,1 @@
-{"version":"1.19.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增：其他 →「修复正文里的坏标签」。把正文（mes）和 extra.display_text 里那段没尖括号的坏文本还原成真正的 <sfx>/<ambience>/<bgm> 标签，治本而不是每次渲染再修","渲染探针多一行：直接显示 extra.display_text 有没有、里面是不是已经变成纯文本（酒馆渲染时 display_text 优先于 mes）"]}
+{"version":"1.19.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["修正探针的误报：以前用 span class=sttts- 判断“已变纯文本”，正常 HTML 里也含这个子串；现在要求它前面不是 <","上一份探针报告里的“已变纯文本=是”都是误报，请重新点一次渲染探针"]}
