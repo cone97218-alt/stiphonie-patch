@@ -1,4 +1,4 @@
-﻿/* ============================================================================
+/* ============================================================================
  * 小手机（ST-iPhonie）补丁 · 热更新加载器
  * ----------------------------------------------------------------------------
  * 只需要把这一小段粘进「酒馆助手 → 脚本」一次。
@@ -42,8 +42,11 @@
   (async () => {
     const bust = '?v=' + Date.now();
     for (const base of SOURCES) {
+      // 一路慢不能拖住后面几路：给每一路一个上限，超时就换下一个源
+      const control = new AbortController();
+      const timer = setTimeout(() => control.abort(), 8000);
       try {
-        const response = await fetch(base + bust, { cache: 'no-store' });
+        const response = await fetch(base + bust, { cache: 'no-store', signal: control.signal });
         if (!response.ok) throw Error('HTTP ' + response.status);
         const code = await response.text();
         // 仓库地址填错时，有些站点会回一个 HTML 页面：先确认拿到的确实是补丁
@@ -52,7 +55,9 @@
         console.info(TAG, '已从 ' + new URL(base).host + ' 下载并执行');
         return;
       } catch (error) {
-        console.warn(TAG, '这一路没取到：', new URL(base).host, '-', error.message);
+        console.warn(TAG, '这一路没取到：', new URL(base).host, '-', error.name === 'AbortError' ? '超时' : error.message);
+      } finally {
+        clearTimeout(timer);
       }
     }
     say('补丁没加载成功：检查 OWNER/仓库名、仓库是否公开、网络是否能访问 jsDelivr');
