@@ -9,7 +9,8 @@
  *   ④ 工具按钮     把每层楼右侧的“小手机工具”收进酒馆原生的「⋯ 更多」菜单里
  *   ⑤ 隐藏楼层     隐藏（is_system）的楼也能生成配音，声波也重新显示出来（见 ④-3）
  *   ⑥ 配音带音效   手动配音那次请求里补上「正文音效 / 背景音乐」规则，出标签自动插进正文
- *   ⑦ 默认音源     设置 → 音乐里没有音源时，自动加一条「GD音乐台」
+ *   ⑦ 默认音源     设置 → 音乐里没有音源时，自动加「GD音乐台」（网易云 / JOOX）
+ *   ⑧ 正文干净     正文请求里剪掉音效/配乐/台词规则，标签只在手动配音那次请求里出
  *
  * 用法：酒馆 → 扩展 → 酒馆助手 →「脚本」→ + 脚本 → 整段粘进来 → 保存 → 刷新页面。
  * 不想要某一项：把它在 OPTIONS 里关掉即可；整套停用就直接停用脚本。
@@ -66,6 +67,12 @@
       enabled: true,
       id: 'gd-music',
     },
+    // 正文请求里去掉插件的这几段规则：音效 / 配乐 / 台词（TTS）。
+    // 写故事那次一个标签都不出，音效、音乐、TTS 全留到手动配音那次请求
+    storyPrompt: {
+      strip: true,                            // 关掉 = 插件原样（正文里顺手写标签）
+      all: false,                             // true = 连插件别的规则（记忆、人设…）也一并去掉
+    },
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
     // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着时连 fetch 都不包）
     captureVoice: false,
@@ -76,7 +83,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.6.1';
+  const VERSION = '1.7.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -765,6 +772,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         queue();
       });
     }
+    // 正文请求前留一份“插件的音效/配乐/台词规则”快照（发请求时 extensionPrompts 可能已被清掉）
+    on('GENERATION_AFTER_COMMANDS', () => {
+      if (OPTIONS.storyPrompt?.strip === false) return;
+      try {
+        const now = storyRuleTexts();
+        if (now.length) ruleSnapshot = now;
+      } catch { /* 忽略 */ }
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -862,12 +877,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
   const isVoicing = (url, body) => !!body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒');
 
-  /* fetch 包装：captureVoice 抓包 + ⑦ 手动配音补音效/配歌，用同一层，别套两次 */
+  /* fetch 包装：正文请求去掉插件的标签规则 + ⑦ 手动配音补音效/配歌，用同一层，别套两次 */
   let originalFetch = null;
   function installFetchHook() {
     const w = top;
     const wantExtras = OPTIONS.voiceExtras?.enabled !== false && (OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false);
-    if (!OPTIONS.captureVoice && !wantExtras) return;
+    const wantStrip = OPTIONS.storyPrompt?.strip !== false;
+    if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
     const original = w.fetch;
@@ -882,6 +898,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           const body = rules ? injectExtras(init.body, rules) : null;
           if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
         } catch { /* 补不上就按原样发 */ }
+      } else if (!voicing && wantStrip) {
+        // 正文请求：把插件的音效/配乐/台词规则拿掉，标签一律留到手动那一次
+        try {
+          const body = stripStoryRules(init?.body);
+          if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
+        } catch { /* 拿不掉就按原样发 */ }
       }
       const response = await original.call(this, input, sent);
       try {
@@ -958,6 +980,69 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         : '· 名字用简短中文，比如 雨夜、敲门、脚步、翻书、心跳');
     if (wantBgm) out.push('', '【配乐】', '另起一行只写一个标签：<bgm>歌名 - 歌手</bgm>，歌名和歌手按原文写；场景和情绪没变就写「无」。');
     return out.join('\n');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ⑦-0 正文请求里剪掉「音效 / 配乐 / 台词」规则
+   *    插件把这三段随正文请求一起发（promptPlan / soundHost.promptPlan /
+   *    musicHost.promptPlan），于是写故事那次就顺手写了标签。
+   *    这里在发请求前把这三段从 messages 里剪掉（别的规则、正文原样不动），
+   *    标签就只会在手动配音那一次请求里出现。
+   *    规则原文从 context().extensionPrompts 里取（key 为 sttts.entry.*），
+   *    并在 GENERATION_AFTER_COMMANDS 时留一份快照，免得发请求时它已经被清掉。
+   * ------------------------------------------------------------------ */
+  const RULE_TESTS = [
+    t => /<ambience>/.test(t) && /<sfx>/.test(t),                       // 音效规则
+    t => /<bgm>/.test(t) && /(歌名|背景音乐|配乐)/.test(t),               // 配乐规则
+    t => /<(?:i-tts|tts)\b/.test(t) && /(台词|配音|朗读|角色\|情绪)/.test(t), // 台词/朗读规则
+  ];
+  let ruleSnapshot = [];
+
+  /** 这次注入的规则里，属于“音效 / 配乐 / 台词”的那几段 */
+  function storyRuleTexts() {
+    const out = [];
+    try {
+      const prompts = liveCtx()?.extensionPrompts || {};
+      const all = OPTIONS.storyPrompt?.all === true;
+      for (const [key, value] of Object.entries(prompts)) {
+        if (!key.startsWith('sttts.entry.') || key === 'sttts.entry.zz-keep') continue;
+        const text = typeof value === 'string' ? value : value?.value;
+        if (typeof text !== 'string') continue;
+        const t = text.trim();
+        if (t.length < 20) continue;
+        if (all || RULE_TESTS.some(test => test(t)) || /^【(?:音效|配乐|背景音乐|台词|配音|朗读)/.test(t)) out.push(t);
+      }
+    } catch { /* 忽略 */ }
+    return out;
+  }
+
+  /** 正文请求：把这几段规则从请求体里剪掉（返回新 body；没剪就不返回） */
+  function stripStoryRules(body) {
+    if (OPTIONS.storyPrompt?.strip === false) return null;
+    if (typeof body !== 'string' || body.length < 40) return null;
+    const texts = ruleSnapshot.length ? ruleSnapshot : storyRuleTexts();
+    if (!texts.length) return null;
+    let json;
+    try { json = JSON.parse(body); } catch { return null; }
+    let changed = false;
+    if (Array.isArray(json?.messages)) {
+      const kept = [];
+      for (const m of json.messages) {
+        if (typeof m?.content !== 'string' || !m.content) { kept.push(m); continue; }
+        let content = m.content;
+        for (const t of texts) if (content.includes(t)) content = content.split(t).join('');
+        if (content === m.content) { kept.push(m); continue; }
+        changed = true;
+        content = content.replace(/\n{3,}/g, '\n\n').trim();
+        if (content) kept.push({...m, content});
+      }
+      if (changed) json.messages = kept;
+    } else if (typeof json?.prompt === 'string') {
+      let prompt = json.prompt;
+      for (const t of texts) if (prompt.includes(t)) prompt = prompt.split(t).join('');
+      if (prompt !== json.prompt) { json.prompt = prompt.replace(/\n{3,}/g, '\n\n').trim(); changed = true; }
+    }
+    return changed ? JSON.stringify(json) : null;
   }
 
   /** 把补的规则接到这次请求最后一条 user 消息后面；改不了就返回 null（按原样发） */

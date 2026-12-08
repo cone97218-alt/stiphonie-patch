@@ -1,11 +1,1 @@
-{
-  "version": "1.6.1",
-  "date": "2026-12-09",
-  "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
-  "file": "dist/stiphonie-patch.js",
-  "notes": [
-    "修正：这层正文已经有 <sfx>/<ambience>/<bgm> 时不再补规则，避免内联模式写过的标签再写一遍",
-    "音源扩展到两条：GD音乐台（网易云）+ GD音乐台 · JOOX（实测只有这两个平台可用，其余接口 400）",
-    "说明：GD 只有 search / url / lyric / pic / playlist(按 id)，没有专辑、歌手接口，也没有按名字搜歌单"
-  ]
-}
+{"version":"1.7.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增：正文请求里剪掉插件的「音效 / 配乐 / 台词」三段规则，正文不再冒出任何标签","标签只在手动配音那一次请求里出现（配合 1.6.0 的注入与写回）","开关：OPTIONS.storyPrompt.strip / .all（all=true 连别的插件规则也剪）"]}

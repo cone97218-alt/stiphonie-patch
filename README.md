@@ -10,7 +10,8 @@
 | ④ | 工具按钮归位 | 每层楼右侧的「小手机工具」收进酒馆原生的 `⋯ 更多` 菜单，并去掉菜单里的「生图 / 配图」 |
 | ⑤ | 隐藏楼层可用 | 隐藏（`is_system`）的旧楼也能生成配音；它的声道不再显示成 `<i-tts>` 原文，而是正常画出声波 |
 | ⑥ | 配音顺手写音效 / 配歌 | 手动配音那一次请求里补上「正文音效」「背景音乐」的规则，模型写的 `<sfx>/<ambience>/<bgm>` 自动插进正文 |
-| ⑦ | 默认音源 | 设置 → 音乐 里没有音源时，自动加一条「GD音乐台」（网易云，搜歌/取歌/歌词） |
+| ⑦ | 默认音源 | 设置 → 音乐 里没有音源时，自动加「GD音乐台」（网易云 + JOOX） |
+| ⑧ | 正文干净 | 正文请求里剪掉「音效 / 配乐 / 台词」三段规则，标签只在手动配音那次请求里出现 |
 
 > 想让引号里只留中文译文（`「hello」（你好）` → `“你好”`），把 `bilingual.fixPreceding` 打开即可；默认关，因为多数人想看见原文。
 
@@ -42,6 +43,7 @@ tools:     { enabled, iconScale, hideDrawInMenu }
 hiddenVoice: { enabled, write, render }
 voiceExtras: { enabled, sounds, bgm }
 defaultSource: { enabled, id }
+storyPrompt: { strip, all }
 debug:     false
 ```
 
@@ -95,6 +97,19 @@ debug:     false
 - 音效名字会带上自带音效包的名字名单，减少模型瞎编。
 
 觉得多一次“写回”不放心，`voiceExtras.enabled: false` 就完全回到原样（连 fetch 都不包）。
+
+## ⑧ 正文请求里不出现标签规则
+
+插件会把「音效」「背景音乐」「台词（TTS）」三段规则塞进**正文请求**，于是写故事那次就顺手写了标签。
+补丁在正文请求发出去之前，把这三段从 `messages` 里剪掉（**别的规则一条不动**：人设、记忆、知情范围、防截断……），
+所以正文是干净的，标签只在**手动配音那一次请求**里出现（见 ⑥）。
+
+- 识别方式：从 `context().extensionPrompts` 里取 `sttts.entry.*` 的原文（音效 = 同时含 `<ambience>` 和 `<sfx>`；
+  配乐 = 含 `<bgm>`；台词 = 含 `<tts>` 且提到台词/朗读），再在请求体里按原文整段剪掉；
+  发请求前 `extensionPrompts` 可能已被清掉，所以在 `GENERATION_AFTER_COMMANDS` 时留一份快照。
+- `storyPrompt.strip: false` → 回到插件原样（正文里顺手写标签）。
+- `storyPrompt.all: true` → 连插件别的规则也一起剪掉（只在正文请求里，谨慎用：记忆/人设都没了）。
+- 剪掉以后，正文里就不会再有 `<sfx>`/`<bgm>`/`<tts>`，想给某层楼补标签就点「整楼生成语音 / 重新标注台词」。
 
 ## ⑦ 默认音源：GD音乐台
 
