@@ -1,1 +1,1 @@
-{"version":"1.12.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["热更新加了一条不走 CDN 缓存的源：GitHub contents 接口（api.github.com，base64）","所有源都只有旧版时提示「CDN 还没同步」，不再当成更新失败","原来只有 raw 能拿到新版（jsDelivr 的 @main 会卡在几小时前），现在不会了"]}
+{"version":"1.12.2","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["面板：全部 23 个开关/滑杆/按钮都加了悬停说明","保留「抓配音请求」（排提示词问题时还能看模型实际收到了什么、答了什么）"]}
