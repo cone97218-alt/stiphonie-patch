@@ -1,4 +1,4 @@
-﻿/* ============================================================================
+/* ============================================================================
  * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
@@ -35,8 +35,9 @@
     },
     bilingual: {
       enabled: true,
+      keepOriginal: true,                     // 正文怎么写就怎么显示，波跟在后面（不再换成“译文”）
       dedupeParen: true,                      // 去掉「中文（中文）」里重复的括号
-      fixPreceding: true,                     // 「外语（中文）」<tts> 这种夹了括号的写法，解析前先摆正
+      fixPreceding: false,                    // 想在引号里只留中文译文（不要原文）时再打开
     },
     tools: {
       enabled: true,                          // 把工具按钮收进「⋯ 更多」
@@ -48,7 +49,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.1.2';
+  const VERSION = '1.2.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -244,6 +245,54 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /* ------------------------------------------------------------------ *
+   * ③-0 正文原样：原文怎么写就怎么显示，波跟在后面
+   *      插件碰到「引号（括号）<tts>」这种写法时，认不出前面那句是台词，
+   *      会把原句留在外面、再补一句“译文”，看起来就是说了两遍。
+   *      这里把补出来的那一句抹掉，只留原句 + 波：
+   *        「hello」（你好）  +  〃
+   * ------------------------------------------------------------------ */
+  const escapeRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  /** 每个 <tts> 标签前面的那段正文，按顺序排 */
+  function tagSegments(raw) {
+    const out = [];
+    const re = /<(?:i-tts|tts)(?=[\s>])[^>]*>[\s\S]{1,3000}?<\/(?:i-tts|tts)>/gi;
+    let last = 0, m;
+    while ((m = re.exec(raw))) { out.push(raw.slice(last, m.index)); last = m.index + m[0].length; }
+    return out;
+  }
+
+  function keepOriginal(mes) {
+    if (!OPTIONS.bilingual.enabled || !OPTIONS.bilingual.keepOriginal) return;
+    const units = mes.querySelectorAll('.sttts-utterance[data-sttts-line]');
+    if (!units.length) return;
+    const segs = tagSegments(rawOf(mes));
+    for (const unit of units) {
+      const i = Number(unit.getAttribute('data-sttts-line'));
+      const seg = segs[i];
+      if (!seg) continue;
+      const el = unit.querySelector('.sttts-translation');
+      if (!el || el.dataset.stipnKeep) continue;
+      const text = (el.textContent || '').trim();
+      if (text.length < 2) continue;
+      const body = text.replace(/^[“"「『＂]/, '').replace(/[”"」』＂]$/, '').trim();
+      if (!body) continue;
+      // 只有“原句确实留在外面”才动手：
+      //   紧贴标签的那个引号内容如果就是这句 → 插件已经把它吃进去了，不能动；
+      //   否则只要原句里出现过带引号的这句（或整段就是这句）→ 说明原句留在外面，抹掉补出来的那句。
+      const tail = seg.trimEnd();
+      const adjacent = /([“"「『＂])([^“”"「」『』＂]{0,600})([”"」』＂])$/.exec(tail);
+      if (adjacent && strip(adjacent[2]) === strip(body)) continue;
+      const quoted = new RegExp(`[“"「『＂]\\s*${escapeRe(body)}\\s*[”"」』＂]`).test(seg);
+      const bare = !/[“"「『＂]/.test(tail) && (tail === body || tail === text);
+      if (!quoted && !bare) continue;
+      el.textContent = '';
+      el.dataset.stipnKeep = '1';
+      log('保留原文，去掉重复的那句', body);
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
    * ③-2 解析前摆正：外语（中文）<tts>角色|情绪|外语</tts>
    *      插件的台词格式是「引号里的译文 + 紧挨着的标签」。中间夹一层括号，
    *      引号就不再“紧挨着”标签，插件会把它当成“标签前面没有译文”，
@@ -387,7 +436,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function pass() {
     if (!doc.querySelector('#chat')) return;
     for (const mes of doc.querySelectorAll('#chat .mes[mesid]')) {
-      try { placeTool(mes); fixQuotes(mes); fixBilingual(mes); } catch (e) { log('处理出错', e); }
+      try { placeTool(mes); keepOriginal(mes); fixQuotes(mes); fixBilingual(mes); } catch (e) { log('处理出错', e); }
     }
   }
 

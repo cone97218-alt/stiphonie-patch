@@ -1,4 +1,4 @@
-# ST-iPhonie 补丁 · stiphonie-patch
+﻿# ST-iPhonie 补丁 · stiphonie-patch
 
 给「小手机」（[ST-iPhonie](https://github.com/hey8v0/ST-iPhonie)）打的几处覆盖式修正，用**酒馆助手（JS-Slash-Runner）脚本**的形式加载，不改插件本体、不会随插件更新失效。
 
@@ -6,10 +6,10 @@
 |---|---|---|
 | ① | 正文声波变小、变柔 | 图标 65%，播放时柱子平滑追音量，不再一格一格硬跳 |
 | ② | 保留原文引号 | 原文用 `「」『』""`，显示就还是它们，不再被统一成 `“”` |
-| ③ | 双语去重 | `中文（中文）` 这种重复括号自动去掉；`Hello（你好）` 这种真双语不动 |
+| ③ | 正文原样 | 对白怎么写就怎么显示（`「hello」（你好）`），声波跟在后面；不再被插件换成“译文”再多显示一遍 |
 | ④ | 工具按钮归位 | 每层楼右侧的「小手机工具」收进酒馆原生的 `⋯ 更多` 菜单，并去掉菜单里的「生图 / 配图」 |
 
-> ③ 的**根本解决**在提示词里，不在脚本里。请把 [`docs/预设提示词-双语.md`](docs/预设提示词-双语.md) 里那段加进小手机的语音预设；脚本只负责兜底。
+> 想让引号里只留中文译文（`「hello」（你好）` → `“你好”`），把 `bilingual.fixPreceding` 打开即可；默认关，因为多数人想看见原文。
 
 ## 安装
 
@@ -34,7 +34,7 @@
 ```js
 waves:     { enabled, scale, smoothMs, easing, staggerMs, readyDot, playedLine }
 quotes:    { enabled, keepCurly }
-bilingual: { enabled, dedupeParen, fixPreceding }
+bilingual: { enabled, keepOriginal, dedupeParen, fixPreceding }
 tools:     { enabled, iconScale, hideDrawInMenu }
 debug:     false
 ```
