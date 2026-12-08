@@ -1,5 +1,5 @@
 {
-  "version": "1.20.3",
+  "version": "1.21.0",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
@@ -39,6 +39,9 @@
     "写回逻辑抽成纯函数 planExtras()，并用 @pure 标记圈出来；新增 demo/pure-test.js，直接在 Node 里跑 28 个用例（毫秒级，不用开浏览器）",
     "顺手修：原话正好是引号里那一句时，标签不会塞进引号内，也不会插在句号前面",
     "文件头改成真实目录（含 @pure 纯函数区、排错约定），README 补了「代码结构与自测」一节",
-    "新增 demo/undefined-check.js：静态找「调用但没定义」的名字（queueRender 那类幽灵调用）"
+    "新增 demo/undefined-check.js：静态找「调用但没定义」的名字（queueRender 那类幽灵调用）",
+    "工程化：源码拆到 src/ 下的 12 个模块（head / waves / tools / menu / hidden / capture / extras / strip / sources / panel / public / boot），用 node build.js 拼成原来那个单文件产物",
+    "交付方式不变：dist/stiphonie-patch.js 仍然是一个文件，粘贴安装、热更新、镜像都不受影响",
+    "build.js 会自检：版本号和 version.json 是否一致、能不能解析、有没有漏掉启动挂载；node build.js --check 只看不写"
   ]
 }

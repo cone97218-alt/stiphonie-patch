@@ -1,0 +1,224 @@
+  /* ------------------------------------------------------------------ *
+   * ⑤ 排查：抓一次「回复后单独配音」的请求与返回
+   *    插件的日志只记“发了什么”，不记“模型回了什么”，所以从 fetch 上截。
+   *    只在请求体里带 ⇒ 的配音请求上动手，别的时候完全不碰。
+   * ------------------------------------------------------------------ */
+  function readAnswer(text) {
+    let out = '';
+    try {
+      for (const line of String(text).split(/\r?\n/)) {
+        const m = /^data:\s*(.+)$/.exec(line.trim());
+        if (!m || m[1] === '[DONE]') continue;
+        try {
+          const j = JSON.parse(m[1]);
+          out += j?.choices?.[0]?.delta?.content ?? j?.choices?.[0]?.message?.content ?? '';
+        } catch { /* 半截的包，跳过 */ }
+      }
+      if (!out) {
+        const j = JSON.parse(text);
+        out = j?.choices?.[0]?.message?.content ?? '';
+      }
+    } catch { out = String(text); }
+    return out;
+  }
+
+  async function copyPlain(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* http 页面没有剪贴板权限 */ }
+    try {
+      const area = doc.createElement('textarea');
+      area.value = text;
+      area.style.cssText = 'position:fixed;left:-9999px;top:0';
+      doc.body.append(area);
+      area.select();
+      const done = doc.execCommand?.('copy');
+      area.remove();
+      return !!done;
+    } catch { return false; }
+  }
+
+  /** 手机上没控制台：把抓到的内容贴在页面底部，带「只看重点」「复制」「关闭」 */
+  function showCatch(text, alt) {
+    try {
+      let box = doc.getElementById('stipn-catch');
+      if (box && typeof box.__paint !== 'function') { box.remove(); box = null; }   // 旧版留下的框重建成新版
+      if (!box) {
+        box = doc.createElement('div');
+        box.id = 'stipn-catch';
+        box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;max-height:64vh;height:64vh;display:flex;flex-direction:column;background:#12121a;color:#e8e8ef;border:1px solid #4a4a5e;border-radius:10px;padding:10px;z-index:2147483000;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+        const bar = doc.createElement('div');
+        bar.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font:13px/1.4 system-ui,sans-serif;color:#a9a9bd';
+        const title = doc.createElement('span');
+        title.textContent = '抓到的配音请求 / 返回';
+        title.style.cssText = 'flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+        const actions = doc.createElement('span');
+        actions.style.cssText = 'flex:0 0 auto;display:flex;gap:6px';
+        const btnStyle = 'font:13px system-ui;padding:4px 10px;border-radius:8px;border:1px solid #5a5a72;background:#22222e;color:#e8e8ef';
+        const toggle = doc.createElement('button');
+        toggle.type = 'button';
+        toggle.setAttribute('data-toggle', '');
+        toggle.textContent = '只看重点';
+        toggle.style.cssText = btnStyle;
+        toggle.addEventListener('click', () => {
+          box.__only = !box.__only;
+          toggle.textContent = box.__only ? '看全部' : '只看重点';
+          paint();
+        });
+        const copy = doc.createElement('button');
+        copy.type = 'button';
+        copy.textContent = '复制';
+        copy.style.cssText = btnStyle;
+        const close = doc.createElement('button');
+        close.type = 'button';
+        close.textContent = '关闭';
+        close.style.cssText = btnStyle;
+        const body = doc.createElement('div');
+        body.setAttribute('data-body', '');
+        body.style.cssText = 'flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;white-space:pre-wrap;word-break:break-word;font:12px/1.55 Consolas,monospace;-webkit-user-select:text;user-select:text';
+        function paint() {
+          const useAlt = box.__only && box.__alt;
+          body.textContent = useAlt ? box.__alt : box.__text;
+          toggle.style.display = box.__alt ? '' : 'none';
+        }
+        copy.addEventListener('click', async () => {
+          copy.textContent = await copyPlain(body.textContent || '') ? '已复制' : '长按选中复制';
+          setTimeout(() => { copy.textContent = '复制'; }, 1600);
+        });
+        close.addEventListener('click', () => box.remove());
+        actions.append(toggle, copy, close);
+        bar.append(title, actions);
+        box.append(bar, body);
+        box.__paint = paint;
+        doc.body.append(box);
+      }
+      box.__text = text;
+      box.__alt = alt || '';
+      if (!box.__alt) {
+        box.__only = false;
+        const t = box.querySelector('[data-toggle]');
+        if (t) t.textContent = '只看重点';
+      }
+      box.__paint();
+    } catch { /* 忽略 */ }
+  }
+
+  /** 请求体拆成一条条消息（解成正常文字，不显示转义） */
+  function bodyParts(body) {
+    const raw = String(body ?? '');
+    try {
+      const json = JSON.parse(raw);
+      if (Array.isArray(json?.messages)) {
+        return json.messages.map((m, i) => ({
+          no: i + 1,
+          role: m?.role || '?',
+          content: typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? ''),
+        }));
+      }
+      if (typeof json?.prompt === 'string') return [{no: 1, role: 'prompt', content: json.prompt}];
+    } catch { /* 不是 JSON：原样给 */ }
+    return [{no: 1, role: 'raw', content: raw}];
+  }
+
+  /** 一条太长时单独截断（不能整段截，否则最后那条补丁加的规则永远看不见） */
+  const MAX_ONE = 20000;
+  const clipOne = t => t.length > MAX_ONE
+    ? t.slice(0, MAX_ONE) + `\n……（本条还有 ${t.length - MAX_ONE} 字，已省略）`
+    : t;
+  const FOCUS_TEST = /<sfx>|<ambience>|<bgm>|⇒|另外两件事/;
+  const isRulesMsg = t => t.includes('【另外两件事');
+
+  /** 把请求里**全部**提示词按顺序排成可读的样子（抓包用，不整体截断） */
+  function formatBody(body) {
+    const list = bodyParts(body);
+    const total = list.reduce((n, p) => n + p.content.length, 0);
+    const out = [`【提示词总览】共 ${list.length} 条，合计 ${total} 字`];
+    list.forEach(p => {
+      const flags = [];
+      if (isRulesMsg(p.content)) flags.push('★补丁加的规则');
+      else if (FOCUS_TEST.test(p.content)) flags.push('含音效/配乐/台词');
+      out.push(`${p.no}. ${p.role}  ${p.content.length} 字${flags.length ? '   ← ' + flags.join(' ') : ''}`);
+    });
+    out.push('', '【全部提示词】');
+    list.forEach(p => {
+      out.push(`===== ${p.no}. ${p.role}（${p.content.length} 字）=====`, clipOne(p.content), '');
+    });
+    return out.join('\n');
+  }
+
+  /** 只看重点：只留跟音效 / 配乐 / 台词有关的那几条 */
+  function focusBody(body) {
+    const list = bodyParts(body).filter(p => FOCUS_TEST.test(p.content));
+    if (!list.length) return '这次请求里没有任何音效 / 配乐 / 台词相关的消息。';
+    return list.map(p => `===== ${p.no}. ${p.role}（${p.content.length} 字）=====\n${clipOne(p.content)}`).join('\n\n');
+  }
+
+  /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
+  const isVoicing = (url, body) => !!body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒');
+
+  /* fetch 包装：正文请求去掉插件的标签规则 + ⑦ 手动配音补音效/配歌，用同一层，别套两次 */
+  let originalFetch = null;
+  function installFetchHook() {
+    const w = top;
+    const wantExtras = OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false;
+    const wantStrip = OPTIONS.storyPrompt?.strip !== false;
+    if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
+    if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
+    originalFetch = w.fetch;
+    const original = w.fetch;
+    const wrapped = async function (input, init) {
+      const url = String(typeof input === 'string' ? input : input?.url || '');
+      const voicing = isVoicing(url, init?.body);
+      if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
+      let sent = init;
+      let addedRules = '';
+      let addedNote = '';
+      if (voicing && wantExtras) {
+        // 只在这一次配音请求上补「音效 / 配乐」两段规则
+        try {
+          const rules = extrasRules(await soundNames());
+          const body = rules ? injectExtras(init.body, rules) : null;
+          if (body) {
+            sent = {...init, body, headers: withLength(init?.headers, body)};
+            addedRules = rules;
+          } else {
+            addedNote = rules ? '请求体解不开，规则没加进去' : '开关或楼层状态决定不补';
+          }
+          if (!addedNote) addedNote = extrasNote;
+        } catch { addedNote = '补规则时出错'; /* 补不上就按原样发 */ }
+        if (!addedRules && !addedNote) addedNote = extrasNote;
+      } else if (!voicing && wantStrip) {
+        // 正文请求：把插件的音效/配乐/台词规则拿掉，标签一律留到手动那一次
+        try {
+          const body = stripStoryRules(init?.body);
+          if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
+        } catch { /* 拿不掉就按原样发 */ }
+      }
+      const response = await original.call(this, input, sent);
+      try {
+        if (voicing) {
+          response.clone().text().then(text => {
+            const answer = readAnswer(text);
+            if (!answer.trim()) return;
+            if (OPTIONS.captureVoice) {
+              // 用真正发出去的那份 body（含补丁刚加的音效/配乐规则），不是原始 body
+              const sentBody = sent?.body ?? init?.body;
+              const rulesBlock = addedRules || '（这次没补规则，原因：' + (addedNote || extrasNote || '未知') + '）';
+              const report = '【① 补丁这次加进去的规则】\n' + rulesBlock
+                + '\n\n' + formatBody(sentBody)
+                + '\n\n【模型返回】\n' + answer;
+              const focus = '【补丁这次加进去的规则】\n' + rulesBlock
+                + '\n\n【请求里跟音效/配乐有关的消息】\n' + focusBody(sentBody)
+                + '\n\n【模型返回】\n' + answer;
+              w.__stipnLastVoice = report;
+              console.info(TAG + '\n' + report);
+              showCatch(report, focus);
+              try { top.toastr?.info?.('配音请求已贴在页面底部，点「只看重点」直接看补丁加的规则', '小手机·补丁'); } catch { /* 忽略 */ }
+            }
+            maybeExtras(answer);
+          }).catch(e => warn('读取配音返回', e, {toast: true}));
+        }
+      } catch { /* 忽略 */ }
+      return response;
+    };
+    wrapped.__stipnCapture = true;
+    w.fetch = wrapped;
+  }
