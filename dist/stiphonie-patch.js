@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.11';
+  const VERSION = '1.19.12';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1541,9 +1541,25 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 最近这一分钟内插件刚重画过的那层楼（配音写完就在这儿） */
   const recentBlock = () => (lastBlockId >= 0 && Date.now() - lastBlockAt < 120000 ? lastBlockId : -1);
 
+  /** 插件的显示开关：音效 / 背景音乐 / 隐藏正文声波，任何一个关着，标签写进正文也不会显示 */
+  function renderSwitches() {
+    const s = ttsSettings() || {};
+    return {
+      sounds: s.sounds?.enabled === true,
+      bgm: !!s.music?.bgm && s.music.bgm !== 'off',
+      hidden: s.general?.hideStoryWaves === true,
+    };
+  }
+
   function maybeExtras(answer) {
     const {rows, sounds, bgm} = readExtras(answer);
     extrasTrace = [`解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
+    const sw = renderSwitches();
+    extrasTrace.push(`插件开关：音效${sw.sounds ? '开' : '关'}，背景音乐${sw.bgm ? '开' : '关'}，隐藏正文声波${sw.hidden ? '开' : '关'}`);
+    if (sw.hidden) extrasTrace.push('⚠ 插件里「隐藏正文声波」开着：音效和配乐写了也不会显示');
+    else if (!sw.sounds && !sw.bgm) extrasTrace.push('⚠ 插件里音效和背景音乐都关着：写了也不会显示');
+    else if (sounds.length && !sw.sounds) extrasTrace.push('⚠ 插件里音效关着：音效标签写了也不会显示');
+    else if (bgm && !sw.bgm) extrasTrace.push('⚠ 插件里背景音乐关着：配乐标签写了也不会显示');
     if (!sounds.length && !bgm) { extrasTrace.push('没有可写的标签'); appendCatchTrace(); return; }
     // 楼层号等插件自己报（updateMessageBlock）；报之前先等着，不猜
     extrasJob = {floor: -1, floors: [], rows, sounds, bgm, before: '', last: 0};
