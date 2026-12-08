@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.17.2';
+  const VERSION = '1.17.3';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -597,9 +597,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    *    （正文 mes 是好的，坏的只是显示）。
    * ------------------------------------------------------------------ */
   let repairCount = 0;
+  let repairForce = false;        // 点「立即修复一遍」时不管开关都修
 
   function repairLeaked(mes) {
-    if (OPTIONS.repairTags === false) return false;
+    if (OPTIONS.repairTags === false && !repairForce) return false;
     if (!mes) return false;
     const box = mes.querySelector('.mes_text');
     if (!box) return false;
@@ -1525,9 +1526,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           if (item.action === 'probe') { probeLeaks(); return; }
           if (item.action === 'repair') {
             const before = repairCount;
-            needsFull = true; pass(true);
+            repairForce = true;                     // 手动点这个按钮就修，不看开关
+            try { needsFull = true; pass(true); } finally { repairForce = false; }
             const n = repairCount - before;
-            try { top.toastr?.info?.(n ? `修好了 ${n} 处` : '没发现需要修复的标签', '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
+            const off = OPTIONS.repairTags === false ? '（自动修复的开关是关着的）' : '';
+            try { top.toastr?.info?.(n ? `修好了 ${n} 处${off}` : '没发现需要修复的标签' + off, '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
             return;
           }
           if (item.action === 'gd') { const n = addGdSource(); top.toastr?.info?.(n ? '已添加，刷新页面后出现在音源列表' : '已经加过了', '小手机·补丁'); }

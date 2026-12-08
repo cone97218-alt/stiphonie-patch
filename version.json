@@ -1,1 +1,1 @@
-{"version":"1.17.2","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增：其他 →「看看坏掉的文字」。把楼层里像标签残留的文字抓出来贴到底部（带复制），用来定位“修不了”的那种乱码","立即修复仍然只认 sttts-sound / sttts-bgm 两种块；别的形状等看到实际文字再加"]}
+{"version":"1.17.3","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["「立即修复一遍」现在无视开关——点了就修，修完会提示『自动修复的开关是关着的』让你知道原因","用真实那条乱码（氛围音 ambience chip）验证过：能重建出按钮，文字/kind/sound 序号/token 都对"]}
