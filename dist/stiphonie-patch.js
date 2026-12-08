@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.3';
+  const VERSION = '1.19.4';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1134,30 +1134,84 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   const normText = v => String(v ?? '').replace(/[“”「」『』"'\s]/g, '').replace(/[。！？!?…~～，,、.]+$/g, '');
 
-  /** 自带音效包的名字，按插件要的形状分成 {sfx, ambience}（只取一次，缓存在 localStorage） */
+  /**
+   * 音效名字：自带包 sounds/pack.json + 自己加的音效（插件存在浏览器 IndexedDB 里）。
+   * 按插件要的形状分成 {sfx, ambience}，只取一次，缓存在 localStorage。
+   * 注意 pack.json 的行在 json.sounds 下面（{format:'st-iphonie-pack', sounds:[{file,name,type}...]}），
+   * 旧版读的是 json.files / json.rows，永远读不到 → 名单空 → 规则里那行「名字从下面的列表里选：」后面什么都没有。
+   */
   async function soundNames() {
-    if (packNames && !Array.isArray(packNames)) return packNames;
+    if (packNames) return packNames;
     try {
-      const cached = top.localStorage.getItem('stipn.soundNames2');
-      if (cached) { packNames = JSON.parse(cached); return packNames; }
+      const cached = JSON.parse(top.localStorage.getItem('stipn.soundNames3') || 'null');
+      if (cached?.sfx?.length || cached?.ambience?.length) { packNames = cached; return packNames; }
     } catch { /* 无痕模式 */ }
+    const rows = [];
     try {
       const base = findExtensionBase();
-      if (!base) return null;
-      const res = await (originalFetch || top.fetch).call(top, new URL('sounds/pack.json', base).href);
-      const json = await res.json();
-      const rows = Array.isArray(json) ? json : json?.files || json?.rows || [];
-      const out = {sfx: [], ambience: []};
-      for (const r of rows) {
-        const name = r?.name;
-        if (!name) continue;
-        const kind = r?.type === 'ambience' ? 'ambience' : 'sfx';
-        if (!out[kind].includes(name)) out[kind].push(name);
+      if (base) {
+        const res = await (originalFetch || top.fetch).call(top, new URL('sounds/pack.json', base).href);
+        if (res.ok) rows.push(...packRowsOf(await res.json(), new URL('sounds/', base).href));
       }
+    } catch { /* 没有自带包就只用自己的 */ }
+    try { rows.push(...await libraryRows()); } catch { /* 忽略 */ }
+    const out = soundMod?.soundNames?.(rows) || shapeNames(rows);
+    if (out?.sfx?.length || out?.ambience?.length) {
       packNames = out;
-      try { top.localStorage.setItem('stipn.soundNames2', JSON.stringify(out)); } catch { /* 忽略 */ }
-      return out;
-    } catch { return null; }
+      try { top.localStorage.setItem('stipn.soundNames3', JSON.stringify(out)); } catch { /* 忽略 */ }
+    }
+    return out;
+  }
+
+  /** pack.json 的行：优先让插件自己的 packRows 解析，读不懂再自己挑 */
+  function packRowsOf(json, base) {
+    try {
+      const rows = soundMod?.packRows?.(json, base);
+      if (Array.isArray(rows) && rows.length) return rows;
+    } catch { /* 忽略 */ }
+    const list = Array.isArray(json?.sounds) ? json.sounds
+      : Array.isArray(json) ? json
+      : json?.files || json?.rows || [];
+    return (Array.isArray(list) ? list : [])
+      .filter(r => r && typeof r === 'object' && r.name)
+      .map(r => ({name: r.name, type: r.type === 'ambience' ? 'ambience' : 'sfx'}));
+  }
+
+  /** 自己加的音效：插件存在 IndexedDB 的 st-iphonie-sounds-v1 / docs 里，这里只读名字 */
+  function libraryRows() {
+    return new Promise(resolve => {
+      try {
+        const idb = top.indexedDB;
+        if (!idb?.open) return resolve([]);
+        const req = idb.open('st-iphonie-sounds-v1');
+        req.onupgradeneeded = () => { /* 没装过音效包：空库，当没有 */ };
+        req.onerror = () => resolve([]);
+        req.onsuccess = () => {
+          const db = req.result;
+          const done = rows => { try { db.close(); } catch { /* 忽略 */ } resolve(rows); };
+          try {
+            if (!db.objectStoreNames.contains('docs')) return done([]);
+            const all = db.transaction('docs', 'readonly').objectStore('docs').getAll();
+            all.onsuccess = () => done((all.result || [])
+              .filter(r => !r?.kind || r.kind === 'sound')
+              .map(r => ({name: r?.name ?? r?.data?.name, type: r?.type ?? r?.data?.type})));
+            all.onerror = () => done([]);
+          } catch { done([]); }
+        };
+        setTimeout(() => resolve([]), 2000);
+      } catch { resolve([]); }
+    });
+  }
+
+  /** 拿不到插件模块时，自己按同样的规则整理（去重 + 按拼音排 + 最多 150 个） */
+  function shapeNames(rows) {
+    const out = {sfx: [], ambience: []};
+    for (const r of rows || []) {
+      const type = r?.type === 'ambience' ? 'ambience' : 'sfx';
+      if (r?.name && !out[type].includes(r.name)) out[type].push(r.name);
+    }
+    for (const kind of ['sfx', 'ambience']) out[kind] = out[kind].sort((a, b) => a.localeCompare(b, 'zh')).slice(0, 150);
+    return out;
   }
 
   /** 插件自己的规则模块（core/sounds.js、core/music.js）：规则文字直接用它生成的，不自己另写一套 */
@@ -1182,12 +1236,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   const BGM_RULE_TEXT = [
     '在正文最开头单独一行写 <bgm>歌名 - 歌手</bgm>，歌名和歌手写原文（方便搜到）。场景和情绪没变时不写，继续放上一首。',
   ].join('\n');
-  const flattenNames = names => names
-    ? [...(names.ambience || []), ...(names.sfx || [])].slice(0, 160).join('、')
-    : '雨夜、敲门、脚步、翻书、心跳';
+  const flattenNames = names => {
+    const all = names ? [...(names.ambience || []), ...(names.sfx || [])].slice(0, 160) : [];
+    return all.join('、');
+  };
   const fillRule = (custom, fallback, names) => {
     const text = String(custom ?? '').trim() || fallback;
-    return text.replaceAll('{{名单}}', flattenNames(names));
+    const list = flattenNames(names);
+    // 一个名字都没有时，整行「名字从下面的列表里选：」删掉，别留一个空冒号
+    return text.split('\n').filter(line => list || !line.includes('{{名单}}')).join('\n').replaceAll('{{名单}}', list);
   };
 
   /** 用插件自己的规则文字（拿不到模块才退回内置文案） */
@@ -1230,7 +1287,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       : '配乐：这层楼正文已经有配乐标签，不再补');
     if (!wantSounds && !wantBgm) { extrasNote = notes.join('；'); return ''; }
     const ok = [wantSounds && '音效', wantBgm && '配乐'].filter(Boolean).join(' + ');
-    extrasNote = '这次补的是 ' + ok + '（' + notes.filter(Boolean).join('；') + '）';
+    const nameCount = wantSounds ? '音效名单 ' + ((names?.sfx?.length || 0) + (names?.ambience?.length || 0)) + ' 个' : '';
+    extrasNote = '这次补的是 ' + ok + '（' + [nameCount, ...notes.filter(Boolean)].filter(Boolean).join('；') + '）';
     const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
     if (wantSounds) out.push('', pluginSoundRule(names));
     if (wantBgm) out.push('', pluginBgmRule(s));
@@ -2298,7 +2356,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, openPanel, resetPanel, hotUpdate, protoReady: () => !!proto };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, openPanel, resetPanel, hotUpdate, protoReady: () => !!proto, soundNames, findExtensionBase, soundModules: () => ({soundMod: !!soundMod, musicMod: !!musicMod}) };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
