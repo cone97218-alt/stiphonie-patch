@@ -44,12 +44,15 @@
       iconScale: 0.8,                         // 收进去以后图标缩小一点
       hideDrawInMenu: true,                   // 菜单里不显示「生图 / 配图」（含给选中文字生图）
     },
+    // 排查用：把「回复后单独配音」那次请求的正文和模型返回打到控制台
+    // （只在请求里带 ⇒ 的配音请求上生效，别的时候完全不碰）
+    captureVoice: true,
     debug: false,
   };
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.2.1';
+  const VERSION = '1.2.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -492,6 +495,88 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (const name of ['MESSAGE_RECEIVED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_UPDATED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'CHAT_CHANGED', 'MORE_MESSAGES_LOADED']) on(name, queue);
   }
 
+  /* ------------------------------------------------------------------ *
+   * ⑤ 排查：抓一次「回复后单独配音」的请求与返回
+   *    插件的日志只记“发了什么”，不记“模型回了什么”，所以从 fetch 上截。
+   *    只在请求体里带 ⇒ 的配音请求上动手，别的时候完全不碰。
+   * ------------------------------------------------------------------ */
+  function readAnswer(text) {
+    let out = '';
+    try {
+      for (const line of String(text).split(/\r?\n/)) {
+        const m = /^data:\s*(.+)$/.exec(line.trim());
+        if (!m || m[1] === '[DONE]') continue;
+        try {
+          const j = JSON.parse(m[1]);
+          out += j?.choices?.[0]?.delta?.content ?? j?.choices?.[0]?.message?.content ?? '';
+        } catch { /* 半截的包，跳过 */ }
+      }
+      if (!out) {
+        const j = JSON.parse(text);
+        out = j?.choices?.[0]?.message?.content ?? '';
+      }
+    } catch { out = String(text); }
+    return out;
+  }
+
+  /** 手机上没控制台：把抓到的返回贴在页面底部，点一下关掉 */
+  function showCatch(text) {
+    try {
+      let box = doc.getElementById('stipn-catch');
+      if (!box) {
+        box = doc.createElement('div');
+        box.id = 'stipn-catch';
+        box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;max-height:42vh;overflow:auto;background:#12121a;color:#e8e8ef;border:1px solid #4a4a5e;border-radius:10px;padding:10px;font:12px/1.5 Consolas,monospace;z-index:2147483000;white-space:pre-wrap;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+        box.title = '点一下关掉';
+        box.addEventListener('click', () => box.remove());
+        doc.body.append(box);
+      }
+      box.textContent = text;
+    } catch { /* 忽略 */ }
+  }
+
+  /** 请求体里的正文（解成正常文字，不显示转义） */
+  function formatBody(body) {
+    let text = String(body);
+    try {
+      const json = JSON.parse(text);
+      const messages = json?.messages || json?.prompt;
+      const list = Array.isArray(messages) ? messages : [];
+      const hit = list.map(m => String(m?.content ?? '')).find(t => t.includes('【这段正文】')) || String(list.at(-1)?.content ?? '');
+      if (hit) text = hit;
+    } catch { /* 不是 JSON 就原样 */ }
+    const cut = text.match(/【这段正文】[\s\S]{0,1500}/);
+    return cut ? cut[0] : text.slice(0, 1500);
+  }
+
+  function captureVoice() {
+    if (!OPTIONS.captureVoice) return;
+    const w = top;
+    if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
+    const original = w.fetch;
+    const wrapped = async function (input, init) {
+      const response = await original.call(this, input, init);
+      try {
+        const url = String(typeof input === 'string' ? input : input?.url || '');
+        const body = init?.body;
+        if (body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒')) {
+          response.clone().text().then(text => {
+            const answer = readAnswer(text);
+            if (!answer.trim()) return;
+            w.__stipnLastVoice = answer;
+            console.info(TAG + ' 配音请求里的【这段正文】\n' + formatBody(body));
+            console.info(TAG + ' 模型返回\n' + answer);
+            say('抓到配音返回：全文在控制台，也存进了 __stipnLastVoice', 'info');
+            showCatch(answer);
+          }).catch(() => { /* 读不到就算了 */ });
+        }
+      } catch { /* 忽略 */ }
+      return response;
+    };
+    wrapped.__stipnCapture = true;
+    w.fetch = wrapped;
+  }
+
   function observe() {
     const chat = doc.querySelector('#chat');
     if (!chat) return false;
@@ -525,6 +610,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     injectCSS();
     listenEvents();
     watchMenus();
+    captureVoice();
     installFormatter();
     let tries = 0;
     const boot = () => {
