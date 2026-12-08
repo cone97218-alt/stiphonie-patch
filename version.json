@@ -1,1 +1,1 @@
-{"version":"1.8.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增：魔法棒菜单 →「手机补丁」控制面板（Vue 3，7 个 Tab、24 项开关/滑杆 + 自检、加音源、恢复默认）","面板改完即时生效，选择存在 localStorage，只记和出厂值不同的项","第一次打开面板时才从 CDN 载入 Vue"]}
+{"version":"1.8.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["修正：面板底色读酒馆主题时去掉透明度（主题是照片壁纸/透明色也不会看不见）","面板改成毛玻璃：实色底 + backdrop-filter 模糊 + 细边框高光","文字颜色按底色亮度自动选，主题色透明时也不会出现浅底浅字"]}
