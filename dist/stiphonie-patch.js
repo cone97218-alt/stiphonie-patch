@@ -937,6 +937,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function showCatch(text, alt) {
     try {
       let box = doc.getElementById('stipn-catch');
+      if (box && typeof box.__paint !== 'function') { box.remove(); box = null; }   // 旧版留下的框重建成新版
       if (!box) {
         box = doc.createElement('div');
         box.id = 'stipn-catch';
