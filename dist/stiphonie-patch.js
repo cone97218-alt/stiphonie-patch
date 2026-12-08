@@ -46,13 +46,13 @@
     },
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回打到控制台
     // （只在请求里带 ⇒ 的配音请求上生效，别的时候完全不碰）
-    captureVoice: true,
+    captureVoice: false,
     debug: false,
   };
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.2.3';
+  const VERSION = '1.2.4';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
