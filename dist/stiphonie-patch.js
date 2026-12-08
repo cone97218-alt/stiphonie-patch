@@ -1,4 +1,4 @@
-/* ============================================================================
+﻿/* ============================================================================
  * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
@@ -54,7 +54,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.4.2';
+  const VERSION = '1.4.3';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -439,10 +439,17 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     cleanups.push(() => mo.disconnect());
   }
 
-  /** 菜单已经开着的话再扫一遍（有的酒馆会复用同一个菜单节点） */
+  /** 菜单已经开着的话再扫一遍（兜底）。整页 querySelectorAll 不便宜，所以两秒最多一次，
+   *  而且只看 body 的直接子节点（菜单就是直接挂在 body 上的） */
+  let lastSweep = 0;
   function sweepMenus() {
     if (!OPTIONS.tools.enabled || !OPTIONS.tools.hideDrawInMenu) return;
-    for (const menu of doc.querySelectorAll('.sttts-context-menu')) cleanMenu(menu);
+    const now = Date.now();
+    if (now - lastSweep < 2000) return;
+    lastSweep = now;
+    for (const el of doc.body?.children || []) {
+      if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
+    }
   }
 
   /** 自检：控制台 __stiphoniePatch.diagnose() */

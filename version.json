@@ -1,12 +1,11 @@
 ﻿{
-  "version": "1.4.2",
+  "version": "1.4.3",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
-    "修正：语音开关改动后楼层索引没有失效（getVoicedFloors 可能返回旧结果）",
-    "修正：等不到 #chat 时给出明确警告，而不是默默当成成功",
-    "自身 DOM 变动不再引发二次扫描",
+    "性能：菜单兜底扫描从「每遍整页查」改成「两秒最多一次、只看 body 直接子节点」",
+    "修正：语音开关变化后索引失效",
     "移除对配音请求的改写；默认不包 fetch"
   ]
 }
