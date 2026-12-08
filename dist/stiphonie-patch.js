@@ -62,7 +62,6 @@
     },
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
     // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着时连 fetch 都不包）
-    repairTags: true,                        // 显示层：把被吃掉了尖括号的标签重建回按钮
     captureVoice: false,
     // 给目录/楼层管理类插件用的只读接口（window.stIphonie 升到 apiVersion 5）
     publicApi: true,
@@ -71,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.20.0';
+  const VERSION = '1.20.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -436,171 +435,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { /* 忽略 */ }
   }
 
-  /* ------------------------------------------------------------------ *
-   * ⑪ 渲染探针：在消息格式化的每个阶段和渲染后的 DOM 上各记一笔，
-   *    用来定位“标签被吃成纯文本”到底发生在哪一步。
-   * ------------------------------------------------------------------ */
-  const stageLog = new Map();          // mesId -> {阶段: {len, span, bare}}
-  const SPAN_OK = /<span[^>]*sttts/i;
-  /** 真正的“标签被吃成纯文本”：出现 span class="sttts-…" 但前面不是 < */
-  function hasBareTag(text) {
-    const s = String(text ?? '');
-    if (!s.includes('span class="sttts-')) return false;
-    for (let i = s.indexOf('span class="sttts-'); i >= 0; i = s.indexOf('span class="sttts-', i + 1)) {
-      if (s[i - 1] !== '<') return true;
-    }
-    return false;
-  }
-
-  /** 从那段坏文本的属性里取出可见文字（和 buildChip 用的同一套规则） */
-  function chipLabel(attrs) {
-    const aria = /aria-label="([^"]*)"/.exec(attrs)?.[1] || '';
-    let label = '';
-    if (aria) {
-      const at = attrs.lastIndexOf('aria-label="' + aria + '"');
-      label = attrs.slice(at + ('aria-label="' + aria + '"').length);
-    }
-    if (!label.trim()) label = attrs.split('"').pop() || '';
-    return label.replace(/\/button[\s\S]*$/, '').replace(/^[\s"<>]+/, '').replace(/[\s"<>]+$/, '');
-  }
-
-  const BARE_CHIP = /span class="sttts-(sound|bgm)"([\s\S]*?)\/button\s*\/span/g;
-
-  /** 把一段文字里的坏标签还原成插件认识的标签（<sfx> / <ambience> / <bgm>） */
-  function fixSourceText(text) {
-    let changed = 0;
-    const out = String(text ?? '').replace(BARE_CHIP, (all, kind, attrs) => {
-      const label = chipLabel(attrs);
-      if (!label) return all;
-      changed++;
-      if (kind === 'bgm') return '<bgm>' + label.replace(/^♪\s*/, '') + '</bgm>';
-      const k = (/data-sttts-kind="([^"]*)"/.exec(attrs) || [])[1] || 'sfx';
-      return k === 'ambience' ? '<ambience>' + label + '</ambience>' : '<sfx>' + label + '</sfx>';
-    });
-    return {out, changed};
-  }
-
-  /** 连正文一起修：mes 和 extra.display_text 都看一遍 */
-  function fixSourceTags() {
-    const ctx2 = liveCtx();
-    const chat = Array.isArray(ctx2?.chat) ? ctx2.chat : [];
-    let floors = 0, total = 0;
-    for (const m of chat) {
-      if (!m || typeof m.mes !== 'string') continue;
-      let touched = false;
-      const mes = fixSourceText(m.mes);
-      if (mes.changed) { m.mes = mes.out; touched = true; total += mes.changed; }
-      if (m.extra && typeof m.extra.display_text === 'string') {
-        const extra = fixSourceText(m.extra.display_text);
-        if (extra.changed) { m.extra.display_text = extra.out; touched = true; total += extra.changed; }
-      }
-      if (touched) floors++;
-    }
-    if (total) {
-      try { Promise.resolve(ctx2?.saveChat?.()).catch(() => {}); } catch { /* 忽略 */ }
-      needsFull = true; pass(true);
-    }
-    try {
-      top.toastr?.info?.(total ? '修好了 ' + total + ' 处（' + floors + ' 层楼）' : '正文里没找到坏标签', '小手机·补丁', {timeOut: 6000});
-    } catch { /* 忽略 */ }
-    return total;
-  }
-
-  function installStageProbe() {
-    const mf = ctx?.messageFormatter, stages = mf?.stage;
-    if (!mf?.addHook || !stages) return;
-    for (const [name, stage] of Object.entries(stages)) {
-      try {
-        mf.addHook((text, meta) => {
-          try {
-            const id = Number(meta?.messageId);
-            if (!Number.isFinite(id) || id < 0) return text;
-            const str = String(text ?? '');
-            const rec = stageLog.get(id) || {};
-            rec[name] = {len: str.length, span: SPAN_OK.test(str), bare: hasBareTag(str)};
-            if (stageLog.size > 300) stageLog.clear();
-            stageLog.set(id, rec);
-          } catch { /* 忽略 */ }
-          return text;
-        }, {stage, order: 999});
-      } catch { /* 忽略 */ }
-    }
-  }
-
-  /** 一个节点在 DOM 里的位置（只看最近 4 层） */
-  function whereNode(node) {
-    const parts = [];
-    let el = node && (node.nodeType === 1 ? node : node.parentElement);
-    for (let i = 0; el && i < 4; i++, el = el.parentElement) {
-      const cls = String(el.className || '').trim().split(/\s+/)[0];
-      parts.unshift(el.tagName.toLowerCase() + (cls ? '.' + cls : ''));
-    }
-    return parts.join(' > ') || '?';
-  }
-
-  /** 渲染探针报告：最近几层楼在各个阶段的样子 */
-  function probeStagesReport() {
-    const lines = [];
-    const floors = [...doc.querySelectorAll('#chat .mes[mesid]')].slice(-12);
-    for (const mes of floors) {
-      const id = Number(mes.getAttribute('mesid'));
-      let rec = stageLog.get(id);
-      const box = mes.querySelector('.mes_text');
-      let text = String(box?.textContent || '');
-      let bare = hasBareTag(text);
-      if (!rec && bare) {
-        // 加载前就渲染好的楼层：强制重画一次，让探针抓到过程（重画期间先不修）
-        try {
-          const m = liveCtx()?.chat?.[id];
-          if (m) { repairHold = true; liveCtx().updateMessageBlock(id, m); }
-        } catch { /* 忽略 */ }
-        finally { repairHold = false; }
-        rec = stageLog.get(id);
-        text = String(box?.textContent || '');
-        bare = hasBareTag(text);
-      }
-      const domSpan = box ? SPAN_OK.test(box.innerHTML) : false;
-      const chips = box ? box.querySelectorAll('[data-sttts-line],[data-sttts-sound],[data-sttts-bgm],[data-sttts-pic]').length : 0;
-      if (!rec && !bare) continue;
-      const rows = [];
-      for (const [stage, v] of Object.entries(rec || {})) {
-        rows.push('  ' + stage + ' 长度=' + v.len + ' 有标签=' + (v.span ? '是' : '否') + ' 已变纯文本=' + (v.bare ? '是' : '否'));
-      }
-      const at = text.indexOf('span class="sttts-');
-      let where = '';
-      if (bare) {
-        try {
-          const walker = doc.createTreeWalker(box, 4);
-          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-            if (hasBareTag(String(n.nodeValue || ''))) { where = whereNode(n); break; }
-          }
-        } catch { /* 忽略 */ }
-      }
-      const src = String(liveCtx()?.chat?.[id]?.mes ?? '');
-      const srcTag = /<(?:sfx|ambience|bgm)\b/i.test(src) || SPAN_OK.test(src);
-      const srcBare = hasBareTag(src);
-      lines.push('第 ' + id + ' 楼：' + (bare ? 'DOM 里已经是纯文本' : 'DOM 正常')
-        + '（正常按钮 ' + chips + ' 个）'
-        + (where ? '\n  坏文字所在容器：' + where : '')
-        + '\n  消息原文 mes：有标签=' + (srcTag ? '是' : '否') + ' 已变纯文本=' + (srcBare ? '是' : '否')
-        + (() => {
-            const d = liveCtx()?.chat?.[id]?.extra?.display_text;
-            if (typeof d !== 'string' || !d) return '\n  display_text：没有';
-            return '\n  display_text：有（长度 ' + d.length + '）已变纯文本=' + (hasBareTag(d) ? '是' : '否');
-          })()
-        + (rows.length ? '\n' + rows.join('\n') : '\n  （没有阶段记录：这层可能是缓存重画的）')
-        + (domSpan ? '\n  DOM 里还有 sttts 标签' : '')
-        + (bare && at >= 0 ? '\n  片段：…' + text.slice(Math.max(0, at - 40), at + 200) + '…' : ''));
-      if (lines.length >= 3) break;
-    }
-    const report = lines.length
-      ? '【渲染探针】\n\n' + lines.join('\n\n')
-      : '【渲染探针】\n\n最近几层楼都没看到标签被吃成纯文本。\n如果页面上确实有，先把那一楼滚到可见处，再点一次。';
-    try { console.info(TAG + '\n' + report); } catch { /* 忽略 */ }
-    try { showCatch(report); } catch { /* 忽略 */ }
-    try { top.toastr?.info?.(lines.length ? '已贴出 ' + lines.length + ' 层楼的探针结果' : '探针没找到问题楼层', '小手机·补丁'); } catch { /* 忽略 */ }
-  }
-
   function installHiddenVoice() {
     if (!hiddenOn()) return;
     let replayItem = null;                 // 我们自己重新点的那一下：放行，不再拦
@@ -681,7 +515,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       语音索引: proto ? '扩展自己的 protocol.js' : '内置简化判断',
       有语音的楼层: getVoicedFloors().length,
       隐藏层配音: OPTIONS.hiddenVoice?.enabled !== false,
-      修复过的标签: repairCount,
       待恢复的隐藏: recGet(),
     };
     console.info(TAG + ' 自检', info);
@@ -724,7 +557,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (const mes of list) {
       try {
         placeTool(mes);
-        repairLeaked(mes);                                              // 被吃掉了尖括号的标签：重建
         if (mes.getAttribute('is_system') === 'true') drawHidden(mes);   // 隐藏楼层也要有波（同步假渲染）
         const hasLines = !!mes.querySelector('.sttts-utterance');
         const id = Number(mes.getAttribute('mesid'));
@@ -732,124 +564,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
       } catch (e) { log('处理出错', e); }
     }
-  }
-
-  /** 把楼层里像“标签残留”的文字抓出来（用户看不到控制台时用页面底部那块） */
-  const SUSPICIOUS = /class="|data-|\/span|\/button|<span|<button/i;
-  function probeLeaks() {
-    const found = [];
-    try {
-      for (const mes of doc.querySelectorAll('#chat .mes[mesid]')) {
-        const box = mes.querySelector('.mes_text');
-        const text = String(box?.textContent || '');
-        const at = text.search(SUSPICIOUS);
-        if (at < 0) continue;
-        found.push('第 ' + mes.getAttribute('mesid') + ' 楼：\n…' + text.slice(Math.max(0, at - 60), at + 300) + '…');
-        if (found.length >= 3) break;
-      }
-    } catch { /* 忽略 */ }
-    const report = found.length
-      ? '【看起来像标签残留的文字】\n\n' + found.join('\n\n')
-      : '【没找到像标签残留的文字】\n\n页面上如果还有乱码，麻烦手动复制一小段发我。';
-    try { console.info(TAG + '\n' + report); } catch { /* 忽略 */ }
-    try { showCatch(report); } catch { /* 忽略 */ }
-    try { top.toastr?.info?.(found.length ? '找到 ' + found.length + ' 处可疑文字，已贴到页面底部' : '没找到可疑文字', '小手机·补丁'); } catch { /* 忽略 */ }
-  }
-
-  /* ------------------------------------------------------------------ *
-   * ⑩ 显示层修复：有的美化卡/正则会把渲染结果里的 < > 全删掉，
-   *    于是 "<span class="sttts-sound" …>呼噜声</span>" 变成一串纯文本。
-   *    这里认出这种文本，按里面的属性把真正的按钮重新建出来
-   *    （正文 mes 是好的，坏的只是显示）。
-   * ------------------------------------------------------------------ */
-  let repairCount = 0;
-  let repairForce = false;        // 点「立即修复一遍」时不管开关都修
-  let repairHold = false;         // 探针重画期间先别修，不然看不到坏的样子
-
-  function repairLeaked(mes) {
-    if (repairHold) return false;
-    if (OPTIONS.repairTags === false && !repairForce) return false;
-    if (!mes) return false;
-    const box = mes.querySelector('.mes_text');
-    if (!box) return false;
-    const raw = String(box.textContent || '');
-    if (!LEAK_ANY.test(raw)) return false;
-    const nodes = [];
-    try {
-      const walker = doc.createTreeWalker(box, 4);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (LEAK_ANY.test(n.nodeValue || '')) nodes.push(n);
-    } catch { return false; }
-    if (!nodes.length) return false;
-    let fixed = 0;
-    for (const node of nodes) {
-      try {
-        const frag = chipFragment(String(node.nodeValue || ''));
-        if (frag.querySelector('button')) { node.replaceWith(frag); fixed++; }
-      } catch { /* 忽略 */ }
-    }
-    if (fixed) { repairCount += fixed; log('修好了被吃掉尖括号的标签', fixed); }
-    return fixed > 0;
-  }
-
-  /** 检测：不一定是 <span>，也可能是被转义过的 &lt;span，甚至尖括号全没了 */
-  const LEAK_ANY = /sttts-(?:sound|bgm|utterance|pic|phone-note)["']?/;
-
-  /** 把一串被剥掉 < > 的标签文本，按里面的属性重建回真正的元素 */
-  function chipFragment(input) {
-    // 统一成“没有尖括号”的形状再解析
-    const text = String(input ?? '').replace(/&lt;/g, '').replace(/&gt;/g, '').replace(/[<>]/g, '');
-    const frag = doc.createDocumentFragment();
-    const re = /span class="sttts-(sound|bgm)"([\s\S]*?)\/button\s*\/span/g;
-    let last = 0, m;
-    while ((m = re.exec(text))) {
-      frag.append(text.slice(last, m.index));
-      const el = buildChip(m[1], m[2]);
-      frag.append(el || m[0]);
-      last = m.index + m[0].length;
-    }
-    frag.append(text.slice(last));
-    return frag;
-  }
-
-  function buildChip(kind, attrs) {
-    const attr = name => {
-      const m = new RegExp(name.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&') + '="([^"]*)"').exec(attrs);
-      return m ? m[1] : '';
-    };
-    const token = attr('data-sttts-token');
-    const aria = attr('aria-label');
-    // 可见文字在最后一个属性之后、/button 之前
-    let label = '';
-    if (aria) {
-      const at = attrs.lastIndexOf('aria-label="' + aria + '"');
-      label = attrs.slice(at + ('aria-label="' + aria + '"').length);
-    }
-    if (!label.trim()) label = attrs.split('"').pop() || '';
-    label = label.replace(/\/button[\s\S]*$/, '').replace(/^[\s"<>]+/, '').replace(/[\s"<>]+$/, '');
-    const span = doc.createElement('span');
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.dataset.stttsAction = kind === 'sound' ? 'sound' : 'bgm';
-    button.textContent = label;
-    button.title = attr('title');
-    if (aria) button.setAttribute('aria-label', aria);
-    if (kind === 'sound') {
-      const index = attr('data-sttts-sound');
-      if (index === '') return null;
-      span.className = 'sttts-sound';
-      span.dataset.stttsSound = index;
-      button.className = 'sttts-sound-chip';
-      button.dataset.stttsKind = attr('data-sttts-kind') || 'sfx';
-    } else {
-      const index = attr('data-sttts-bgm');
-      if (index === '') return null;
-      span.className = 'sttts-bgm';
-      span.dataset.stttsBgm = index;
-      button.className = 'sttts-bgm-chip';
-    }
-    if (token) span.dataset.stttsToken = token;
-    span.append(button);
-    return span;
   }
 
   let timer = 0;
@@ -1690,7 +1404,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         } catch { /* 忽略 */ }
       }, 1500);
       try { top.toastr?.info?.(added > 1 ? `顺手写进 ${added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 忽略 */ }
-      queueRender(job.floor);
     } catch { /* 忽略 */ }
   }
 
@@ -1829,13 +1542,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐 + 网易云）和 GD 音乐台，刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
-    {tab:'其他', path:'repairTags', label:'修复被吃掉的标签', type:'switch', hint:'有的美化卡会把渲染结果里的 < > 删掉；开了就把那些按钮按原样重建回来'},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
-    {tab:'其他', action:'fixsource', label:'修复正文里的坏标签', type:'button', hint:'把正文（含 display_text）里那段没有尖括号的坏文本还原成真正的 <sfx>/<ambience>/<bgm> 标签，治本'},
-    {tab:'其他', action:'stages', label:'渲染探针', type:'button', hint:'看出问题的楼层在格式化各阶段分别是什么样，用来定位是谁把标签吃成纯文本'},
-    {tab:'其他', action:'probe', label:'看看坏掉的文字', type:'button', hint:'把楼层里像“标签残留”的文字抓出来贴到底部，复制发给作者就能定位'},
-    {tab:'其他', action:'repair', label:'立即修复一遍', type:'button', hint:"把整本聊天的楼层过一遍，重建被吃掉的标签，并告诉你修好了几处"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
   ];
   const PANEL_CSS_ID = 'stipn-panel-css';
@@ -1885,7 +1593,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function afterPanelChange(path) {
     try {
       if (String(path).startsWith('waves.')) { removeCSS(); injectCSS(); }
-      if (/^(waves|tools|hiddenVoice)\./.test(path) || path === 'repairTags') { needsFull = true; pass(true); }
+      if (/^(waves|tools|hiddenVoice)\./.test(path)) { needsFull = true; pass(true); }
       // 已经开着的菜单也跟着变（不用等下次点开）
       if (path === 'tools.hideDrawInMenu') {
         for (const el of doc.body?.children || []) if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
@@ -2006,7 +1714,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 .stipn-text{display:block;padding:8px 0;border-bottom:1px solid var(--stipn-line,rgba(255,255,255,.14))}
 .stipn-text:last-child{border-bottom:0}
 .stipn-text.stipn-off{opacity:.35;cursor:default}
-.stipn-text-head{display:flex;align-items:center;gap:12px;cursor:pointer}
+.stipn-text-head{display:flex;align-items:center;gap:12px;cursor:pointer;flex-wrap:nowrap}
+.stipn-text-head .stipn-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stipn-text-head .stipn-val{flex:0 0 auto;white-space:nowrap;text-align:right;font-size:13px;opacity:.7}
 .stipn-caret{flex:0 0 14px;opacity:.6;font-size:12px;text-align:center}
 .stipn-text-body{margin-top:8px}
 .stipn-text-body textarea{width:100%;box-sizing:border-box;font:12px/1.55 ui-monospace,Consolas,monospace;color:inherit;background:var(--stipn-field,rgba(128,128,128,.14));border:1px solid var(--stipn-line,rgba(255,255,255,.18));border-radius:8px;padding:8px;resize:vertical;min-height:120px}
@@ -2123,18 +1833,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           afterPanelChange(item.path);
         },
         run(item) {
-          if (item.action === 'fixsource') { fixSourceTags(); return; }
-          if (item.action === 'stages') { probeStagesReport(); return; }
-          if (item.action === 'probe') { probeLeaks(); return; }
-          if (item.action === 'repair') {
-            const before = repairCount;
-            repairForce = true;                     // 手动点这个按钮就修，不看开关
-            try { needsFull = true; pass(true); } finally { repairForce = false; }
-            const n = repairCount - before;
-            const off = OPTIONS.repairTags === false ? '（自动修复的开关是关着的）' : '';
-            try { top.toastr?.info?.(n ? `修好了 ${n} 处${off}` : '没发现需要修复的标签' + off, '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
-            return;
-          }
           if (item.action === 'gd') {
             const n = addGdSource();
             const live = seedLive();
@@ -2636,7 +2334,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     setTimeout(() => { if (seedMusicSource(false)) seedLive(); }, 4000);   // 插件设置可能还没加载好，再试一次
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     loadCoreRules();
-    installStageProbe();
     mountWand();
     let tries = 0;
     const boot = () => {
