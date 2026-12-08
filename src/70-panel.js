@@ -30,7 +30,7 @@
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐 + 网易云）和 GD 音乐台，刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
-    {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条"},
+    {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条。默认关；关掉时底部那个黑框会立刻收掉"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
   ];
@@ -87,6 +87,7 @@
         for (const el of doc.body?.children || []) if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
       }
       if (path === 'publicApi') { if (OPTIONS.publicApi === false) restorePublicApi(); else installPublicApi(); }
+      if (path === 'captureVoice' && !OPTIONS.captureVoice) closeCatch();
       if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
       if (String(path).startsWith('defaultSource')) seedMusicSource();
     } catch { /* 忽略 */ }

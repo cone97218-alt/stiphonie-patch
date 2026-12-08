@@ -52,7 +52,7 @@
     for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra');
     restorePublicApi();
     // 抓包时包过 fetch 的话，还原回去（关掉之后不能再动网络）
-    try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
+    unwrapFetch(top);
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
   }

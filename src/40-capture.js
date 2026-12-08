@@ -48,7 +48,7 @@
         const bar = doc.createElement('div');
         bar.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font:13px/1.4 system-ui,sans-serif;color:#a9a9bd';
         const title = doc.createElement('span');
-        title.textContent = '抓到的配音请求 / 返回';
+        title.textContent = '抓到的配音请求 / 返回 · v' + VERSION;
         title.style.cssText = 'flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
         const actions = doc.createElement('span');
         actions.style.cssText = 'flex:0 0 auto;display:flex;gap:6px';
@@ -154,17 +154,34 @@
   /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
   const isVoicing = (url, body) => !!body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒');
 
+  /** 把「抓配音请求」已经贴在页面底部的那个黑框收掉（关开关、停用补丁时用） */
+  function closeCatch() {
+    try { doc.getElementById('stipn-catch')?.remove(); } catch { /* 忽略 */ }
+    extrasTrace = [];
+  }
+
   /* fetch 包装：正文请求去掉插件的标签规则 + ⑦ 手动配音补音效/配歌，用同一层，别套两次 */
   let originalFetch = null;
+  /**
+   * 先把补丁自己以前包的那层拆掉。热更新/重新粘贴时旧包装可能还挂在 top.fetch 上，
+   * 它闭包着旧的一份 OPTIONS——旧的那份 captureVoice 还是 true，面板怎么关都关不掉。
+   */
+  function unwrapFetch(w) {
+    let n = 0;
+    while (typeof w.fetch === 'function' && w.fetch.__stipnCapture && w.fetch.__stipnOrig && n++ < 5) w.fetch = w.fetch.__stipnOrig;
+  }
   function installFetchHook() {
     const w = top;
     const wantExtras = OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false;
     const wantStrip = OPTIONS.storyPrompt?.strip !== false;
+    unwrapFetch(w);
     if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
     const original = w.fetch;
     const wrapped = async function (input, init) {
+      // 万一还是旧那份在拦：当前跑的不是我这一份，就一根手指头都别动
+      if (top.__stiphoniePatch?.options && top.__stiphoniePatch.options !== OPTIONS) return original.call(this, input, init);
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
@@ -220,5 +237,6 @@
       return response;
     };
     wrapped.__stipnCapture = true;
+    wrapped.__stipnOrig = original;      // 记着自己这层的原始 fetch，下次能干净地拆掉
     w.fetch = wrapped;
   }

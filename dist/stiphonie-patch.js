@@ -80,7 +80,7 @@
       all: false,                             // true = 连插件别的规则（记忆、人设…）也一并去掉
     },
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
-    // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着时连 fetch 都不包）
+    // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着就一个字都不显示）
     captureVoice: false,
     // 给目录/楼层管理类插件用的只读接口（window.stIphonie 升到 apiVersion 5）
     publicApi: true,
@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.1';
+  const VERSION = '1.21.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -695,7 +695,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         const bar = doc.createElement('div');
         bar.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font:13px/1.4 system-ui,sans-serif;color:#a9a9bd';
         const title = doc.createElement('span');
-        title.textContent = '抓到的配音请求 / 返回';
+        title.textContent = '抓到的配音请求 / 返回 · v' + VERSION;
         title.style.cssText = 'flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
         const actions = doc.createElement('span');
         actions.style.cssText = 'flex:0 0 auto;display:flex;gap:6px';
@@ -801,17 +801,34 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
   const isVoicing = (url, body) => !!body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒');
 
+  /** 把「抓配音请求」已经贴在页面底部的那个黑框收掉（关开关、停用补丁时用） */
+  function closeCatch() {
+    try { doc.getElementById('stipn-catch')?.remove(); } catch { /* 忽略 */ }
+    extrasTrace = [];
+  }
+
   /* fetch 包装：正文请求去掉插件的标签规则 + ⑦ 手动配音补音效/配歌，用同一层，别套两次 */
   let originalFetch = null;
+  /**
+   * 先把补丁自己以前包的那层拆掉。热更新/重新粘贴时旧包装可能还挂在 top.fetch 上，
+   * 它闭包着旧的一份 OPTIONS——旧的那份 captureVoice 还是 true，面板怎么关都关不掉。
+   */
+  function unwrapFetch(w) {
+    let n = 0;
+    while (typeof w.fetch === 'function' && w.fetch.__stipnCapture && w.fetch.__stipnOrig && n++ < 5) w.fetch = w.fetch.__stipnOrig;
+  }
   function installFetchHook() {
     const w = top;
     const wantExtras = OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false;
     const wantStrip = OPTIONS.storyPrompt?.strip !== false;
+    unwrapFetch(w);
     if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
     const original = w.fetch;
     const wrapped = async function (input, init) {
+      // 万一还是旧那份在拦：当前跑的不是我这一份，就一根手指头都别动
+      if (top.__stiphoniePatch?.options && top.__stiphoniePatch.options !== OPTIONS) return original.call(this, input, init);
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
@@ -867,6 +884,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       return response;
     };
     wrapped.__stipnCapture = true;
+    wrapped.__stipnOrig = original;      // 记着自己这层的原始 fetch，下次能干净地拆掉
     w.fetch = wrapped;
   }
 
@@ -1608,7 +1626,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐 + 网易云）和 GD 音乐台，刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
-    {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条"},
+    {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条。默认关；关掉时底部那个黑框会立刻收掉"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
   ];
@@ -1665,6 +1683,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         for (const el of doc.body?.children || []) if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
       }
       if (path === 'publicApi') { if (OPTIONS.publicApi === false) restorePublicApi(); else installPublicApi(); }
+      if (path === 'captureVoice' && !OPTIONS.captureVoice) closeCatch();
       if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
       if (String(path).startsWith('defaultSource')) seedMusicSource();
     } catch { /* 忽略 */ }
@@ -2438,7 +2457,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra');
     restorePublicApi();
     // 抓包时包过 fetch 的话，还原回去（关掉之后不能再动网络）
-    try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
+    unwrapFetch(top);
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
   }
