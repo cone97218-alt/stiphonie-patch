@@ -9,6 +9,8 @@
 | ③ | 正文原样 | 对白怎么写就怎么显示（`「hello」（你好）`），声波跟在后面；不再被插件换成“译文”再多显示一遍 |
 | ④ | 工具按钮归位 | 每层楼右侧的「小手机工具」收进酒馆原生的 `⋯ 更多` 菜单，并去掉菜单里的「生图 / 配图」 |
 | ⑤ | 隐藏楼层可用 | 隐藏（`is_system`）的旧楼也能生成配音；它的声道不再显示成 `<i-tts>` 原文，而是正常画出声波 |
+| ⑥ | 配音顺手写音效 / 配歌 | 手动配音那一次请求里补上「正文音效」「背景音乐」的规则，模型写的 `<sfx>/<ambience>/<bgm>` 自动插进正文 |
+| ⑦ | 默认音源 | 设置 → 音乐 里没有音源时，自动加一条「GD音乐台」（网易云，搜歌/取歌/歌词） |
 
 > 想让引号里只留中文译文（`「hello」（你好）` → `“你好”`），把 `bilingual.fixPreceding` 打开即可；默认关，因为多数人想看见原文。
 
@@ -38,6 +40,8 @@ quotes:    { enabled, keepCurly }
 bilingual: { enabled, keepOriginal, dedupeParen, fixPreceding }
 tools:     { enabled, iconScale, hideDrawInMenu }
 hiddenVoice: { enabled, write, render }
+voiceExtras: { enabled, sounds, bgm }
+defaultSource: { enabled, id }
 debug:     false
 ```
 
@@ -75,6 +79,36 @@ debug:     false
   中间没有 `await`，聊天文件和模型都看不到这个瞬间。
 - 第一次使用会弹一次确认框说明这件事，之后不再问。
 - 觉得那 1~2 秒的窗口不能接受，把 `hiddenVoice.write` 关掉即可，只留零风险的显示修复。
+
+## ⑥ 手动配音时顺手写音效 / 配歌
+
+插件的「正文音效」（`<sfx>` / `<ambience>`）和「背景音乐」（`<bgm>`）规则**只在“正文请求”里发**，
+所以选了「回复后单独配音」或手动点「整楼生成语音」时，正文里永远不会有这些标签。
+
+补丁在**带 `⇒` 的那次配音请求**上补两段规则（跟在最后一条 user 消息后面，不改插件自己的提示词），
+模型答完、插件把台词写进楼层之后，补丁再把标签插回正文：
+
+- `<sfx>敲门|轻</sfx>` / `<ambience>雨夜</ambience>`：插在**对应那句台词**后面（模型是照原句定位的）；
+- `<bgm>歌名 - 歌手</bgm>`：放在正文**最前面**；
+- 只在这两个开关开着时才补：设置 → 音效 →「正文音效」、设置 → 音乐（不关）。
+- 音效名字会带上自带音效包的名字名单，减少模型瞎编。
+
+觉得多一次“写回”不放心，`voiceExtras.enabled: false` 就完全回到原样（连 fetch 都不包）。
+
+## ⑦ 默认音源：GD音乐台
+
+插件本身不带音源。补丁发现 设置 → 音乐 里没有 `gd-music` 这条时，会加一条：
+
+| 字段 | 地址 |
+|---|---|
+| 搜索 | `https://music-api.gdstudio.xyz/api.php?types=search&source=netease&name={{query}}&count=30&pages=1` |
+| 取歌 | `https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={{id}}&br=320` |
+| 歌词 | `https://music-api.gdstudio.xyz/api.php?types=lyric&source=netease&id={{id}}` |
+
+- **刷新一次页面**才会出现在音源列表里（插件启动时读设置）。
+- 只加一次：删掉以后不会自己长回来；要再加执行 `__stiphoniePatch.addGdSource()`。
+- 想换平台（`source=` 后面可填 netease / tencent / kuwo / kugou / migu / joox 等）直接在那个地址里改。
+- 该接口是第三方公开服务（[GD音乐台](https://music.gdstudio.xyz)），按它自己的声明**仅供个人学习试听，禁止下载/传播/商用**，用它即表示同意。
 
 ## 插件是怎么认出「这是一句台词」的
 

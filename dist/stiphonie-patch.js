@@ -8,6 +8,8 @@
  *   ③ 双语去重     「外语（中文）」的对白，不再显示成「中文（中文）」
  *   ④ 工具按钮     把每层楼右侧的“小手机工具”收进酒馆原生的「⋯ 更多」菜单里
  *   ⑤ 隐藏楼层     隐藏（is_system）的楼也能生成配音，声波也重新显示出来（见 ④-3）
+ *   ⑥ 配音带音效   手动配音那次请求里补上「正文音效 / 背景音乐」规则，出标签自动插进正文
+ *   ⑦ 默认音源     设置 → 音乐里没有音源时，自动加一条「GD音乐台」
  *
  * 用法：酒馆 → 扩展 → 酒馆助手 →「脚本」→ + 脚本 → 整段粘进来 → 保存 → 刷新页面。
  * 不想要某一项：把它在 OPTIONS 里关掉即可；整套停用就直接停用脚本。
@@ -52,6 +54,18 @@
       write: true,                            // 点「整楼生成语音 / 重新标注台词」时临时取消隐藏（写完自动恢复）
       render: true,                           // 隐藏楼层里已有的标签也画成声波（同步假渲染，不存盘）
     },
+    // 手动配音（回复后单独配音 / 整楼生成语音）时，把「正文音效」「背景音乐」的规则
+    // 一起补进那一次请求，并把模型写的 <sfx>/<ambience>/<bgm> 写回正文
+    voiceExtras: {
+      enabled: true,
+      sounds: true,                           // 音效库开着时才补（设置 → 音效 → 正文音效）
+      bgm: true,                              // 背景音乐没关时才补（设置 → 音乐）
+    },
+    // 默认音源：列表里没有这条时帮你加一条（刷新一次页面才在设置里看到）
+    defaultSource: {
+      enabled: true,
+      id: 'gd-music',
+    },
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
     // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着时连 fetch 都不包）
     captureVoice: false,
@@ -62,7 +76,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.5.0';
+  const VERSION = '1.6.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -848,27 +862,41 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
   const isVoicing = (url, body) => !!body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒');
 
-  /* 排查用：只在 captureVoice 打开时包一层 fetch，默认关闭，平时完全不碰网络 */
+  /* fetch 包装：captureVoice 抓包 + ⑦ 手动配音补音效/配歌，用同一层，别套两次 */
   let originalFetch = null;
-  function captureVoice() {
-    if (!OPTIONS.captureVoice) return;
+  function installFetchHook() {
     const w = top;
+    const wantExtras = OPTIONS.voiceExtras?.enabled !== false && (OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false);
+    if (!OPTIONS.captureVoice && !wantExtras) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
     const original = w.fetch;
     const wrapped = async function (input, init) {
-      const response = await original.call(this, input, init);
+      const url = String(typeof input === 'string' ? input : input?.url || '');
+      const voicing = isVoicing(url, init?.body);
+      let sent = init;
+      if (voicing && wantExtras) {
+        // 只在这一次配音请求上补「音效 / 配乐」两段规则
+        try {
+          const rules = extrasRules(await soundNameList());
+          const body = rules ? injectExtras(init.body, rules) : null;
+          if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
+        } catch { /* 补不上就按原样发 */ }
+      }
+      const response = await original.call(this, input, sent);
       try {
-        const url = String(typeof input === 'string' ? input : input?.url || '');
-        if (isVoicing(url, init?.body)) {
+        if (voicing) {
           response.clone().text().then(text => {
             const answer = readAnswer(text);
             if (!answer.trim()) return;
-            const report = '【发给模型的这段正文】\n' + formatBody(init.body) + '\n\n【模型返回】\n' + answer;
-            w.__stipnLastVoice = report;
-            console.info(TAG + '\n' + report);
-            showCatch(report);
-            say('配音返回已贴在页面底部，点「复制」发我即可', 'info');
+            if (OPTIONS.captureVoice) {
+              const report = '【发给模型的这段正文】\n' + formatBody(init.body) + '\n\n【模型返回】\n' + answer;
+              w.__stipnLastVoice = report;
+              console.info(TAG + '\n' + report);
+              showCatch(report);
+              try { top.toastr?.info?.('配音返回已贴在页面底部，点「复制」发我即可', '小手机·补丁'); } catch { /* 忽略 */ }
+            }
+            maybeExtras(answer);
           }).catch(() => { /* 读不到就算了 */ });
         }
       } catch { /* 忽略 */ }
@@ -877,6 +905,201 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     wrapped.__stipnCapture = true;
     w.fetch = wrapped;
   }
+
+  /* ------------------------------------------------------------------ *
+   * ⑦ 手动配音时顺手写音效 / 配歌
+   *    插件只在“正文请求”（inline 模式）里带音效和配乐的规则；手动配音那次
+   *    请求没有这两条，所以正文里永远不会有 <sfx>/<ambience>/<bgm>。
+   *    做法：① 在这次请求上补两段规则（带音效库名单）；
+   *         ② 读回模型答的标签，等插件把台词写进楼层后，把标签插到对应台词后面。
+   *    只动“带 ⇒ 的配音请求”，读回用 response.clone()，不改插件自己的提示词。
+   * ------------------------------------------------------------------ */
+  const SND_TAG = /<(sfx|ambience)\b[^>]*>([^<>]{0,300}?)<\/\1\s*>/gi;
+  const BGM_TAG = /<bgm\b[^>]*>([^<>]{1,200}?)<\/bgm\s*>/gi;
+  let packNames = null, extrasJob = null;
+
+  const extrasOn = () => OPTIONS.voiceExtras?.enabled !== false;
+  const normText = v => String(v ?? '').replace(/[“”「」『』"'\s]/g, '').replace(/[。！？!?…~～，,、.]+$/g, '');
+
+  /** 自带音效包的名字（只取一次，缓存在 localStorage；拿不到就不列名单） */
+  async function soundNameList() {
+    if (packNames) return packNames;
+    try {
+      const cached = top.localStorage.getItem('stipn.soundNames');
+      if (cached) { packNames = JSON.parse(cached); return packNames; }
+    } catch { /* 无痕模式 */ }
+    try {
+      const base = findExtensionBase();
+      if (!base) return null;
+      const res = await (originalFetch || top.fetch).call(top, new URL('sounds/pack.json', base).href);
+      const json = await res.json();
+      const rows = Array.isArray(json) ? json : json?.files || json?.rows || [];
+      packNames = [...new Set(rows.map(r => r?.name).filter(Boolean))];
+      try { top.localStorage.setItem('stipn.soundNames', JSON.stringify(packNames)); } catch { /* 忽略 */ }
+      return packNames;
+    } catch { return null; }
+  }
+
+  /** 这次配音要额外写给模型的两段规则（跟着插件里的开关：正文音效 / 背景音乐） */
+  function extrasRules(names) {
+    if (!extrasOn()) return '';
+    const s = ttsSettings() || {};
+    const wantSounds = OPTIONS.voiceExtras?.sounds !== false && s.sounds?.enabled === true;
+    const wantBgm = OPTIONS.voiceExtras?.bgm !== false && s.music?.bgm && s.music.bgm !== 'off';
+    if (!wantSounds && !wantBgm) return '';
+    const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。这两节都没有就各写一个「无」。'];
+    if (wantSounds) out.push('', '【音效】',
+      '一行一句：先写这句声音所在处的那句正文原话（一字不差、不加引号），紧接着写标签。',
+      '· 换场景/环境：<ambience>名字</ambience>（一直循环到下一个；要停写 <ambience>停</ambience>）',
+      '· 一句话里发出的声音：<sfx>名字</sfx>，要分轻重就写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>',
+      names?.length ? '· 名字只能从这份名单里挑，挑不到就不写：' + names.slice(0, 140).join('、')
+        : '· 名字用简短中文，比如 雨夜、敲门、脚步、翻书、心跳');
+    if (wantBgm) out.push('', '【配乐】', '另起一行只写一个标签：<bgm>歌名 - 歌手</bgm>，歌名和歌手按原文写；场景和情绪没变就写「无」。');
+    return out.join('\n');
+  }
+
+  /** 把补的规则接到这次请求最后一条 user 消息后面；改不了就返回 null（按原样发） */
+  function injectExtras(body, rules) {
+    try {
+      if (typeof body !== 'string') return null;
+      const json = JSON.parse(body);
+      const messages = Array.isArray(json?.messages) ? json.messages : null;
+      if (!messages?.length) return null;
+      const last = [...messages].reverse().find(m => m?.role === 'user') || messages[messages.length - 1];
+      if (typeof last?.content !== 'string') return null;
+      last.content += '\n\n' + rules;
+      return JSON.stringify(json);
+    } catch { return null; }
+  }
+
+  /** 内容变长了，Content-Length 如果有就跟着改 */
+  function withLength(headers, body) {
+    try {
+      if (!headers) return headers;
+      const out = new Headers(headers);
+      if (out.has('content-length')) out.set('content-length', String(new TextEncoder().encode(body).length));
+      return out;
+    } catch { return headers; }
+  }
+
+  /** 从模型返回里挑出配音行和音效 / 配乐标签 */
+  function readExtras(answer) {
+    const rows = [], sounds = [];
+    let bgm = '';
+    const text = String(answer ?? '');
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*(?:[-*•·]|\d+[.、)）])?\s*(.+?)\s*(?:⇒|=>|→|➡)\s*(.+?)\s*$/.exec(line);
+      if (m) { rows.push({said: m[1].replace(/^[“"「『‘'\s]+|[”"」』’'\s]+$/g, '').trim(), voiced: m[2].trim()}); continue; }
+      const tags = [...line.matchAll(SND_TAG)];
+      if (!tags.length) continue;
+      for (const t of tags) {
+        const said = normText(line.slice(0, t.index).replace(/^(?:原句|原话|台词)\s*[:：]\s*/, ''));
+        if (said) sounds.push({said, tag: t[0]});
+      }
+    }
+    const found = [...text.matchAll(BGM_TAG)];
+    if (found.length) bgm = found[found.length - 1][0];
+    return {rows, sounds, bgm};
+  }
+
+  /** 这次配音是哪一层楼：点过哪个菜单就是哪层，自动配音取最新一条角色回复 */
+  function voiceFloor() {
+    const chat = liveCtx()?.chat || [];
+    if (Number.isFinite(lastMesid) && lastMesid >= 0 && chat[lastMesid]) return lastMesid;
+    for (let i = chat.length - 1; i >= 0; i--) if (chat[i] && !chat[i].is_user) return i;
+    return -1;
+  }
+
+  function maybeExtras(answer) {
+    if (!extrasOn()) return;
+    const {rows, sounds, bgm} = readExtras(answer);
+    if (!sounds.length && !bgm) return;
+    const floor = voiceFloor();
+    const m = liveCtx()?.chat?.[floor];
+    if (!m) return;
+    const job = {floor, rows, sounds, bgm, before: String(m.mes ?? ''), last: 0};
+    // 已经写进去了（插件比我们读回得快）：直接当作“刚写完”
+    if (rows.length && rows.every(r => job.before.includes(r.voiced))) job.last = Date.now();
+    extrasJob = job;
+    waitExtras(job, Date.now());
+  }
+
+  /** 等插件把台词写进这层楼（它写的就是我们见过的那些 voiced 串），稳住了再插标签 */
+  function waitExtras(job, started) {
+    if (extrasJob !== job) return;
+    const m = liveCtx()?.chat?.[job.floor];
+    const text = String(m?.mes ?? '');
+    if (text !== job.before) job.last = Date.now();
+    const done = job.rows.length ? job.rows.every(r => text.includes(r.voiced)) : !!job.last;
+    if (done && job.last && Date.now() - job.last > 500) { extrasJob = null; commitExtras(job); return; }
+    if (Date.now() - started > 90000) { extrasJob = null; return; }
+    setTimeout(() => waitExtras(job, started), 300);
+  }
+
+  function commitExtras(job) {
+    try {
+      const c = liveCtx(), m = c?.chat?.[job.floor];
+      if (!m) return;
+      let text = String(m.mes ?? ''), cursor = 0, added = 0;
+      for (const {said, tag} of job.sounds) {
+        if (text.includes(tag)) continue;
+        const row = job.rows.find(r => r.said === said) || job.rows.find(r => normText(r.said) === said);
+        let at = -1;
+        if (row) { at = text.indexOf(row.voiced, cursor); if (at < 0) at = text.indexOf(row.voiced); }
+        if (at >= 0) { at += row.voiced.length; cursor = at; } else { at = text.length; }
+        text = text.slice(0, at) + tag + text.slice(at);
+        added++;
+      }
+      if (job.bgm && !text.includes(job.bgm)) { text = job.bgm + '\n' + text; added++; }
+      if (!added) return;
+      m.mes = text;
+      if (Array.isArray(m.swipes) && m.swipe_id != null) m.swipes[m.swipe_id] = text;
+      try { c.updateMessageBlock?.(job.floor, m); } catch { /* 忽略 */ }
+      Promise.resolve(c.saveChat?.()).catch(() => { /* 存不了就算了，正文已经改好 */ });
+      try { top.toastr?.info?.(added > 1 ? `顺手写进 ${added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 忽略 */ }
+      queueRender(job.floor);
+    } catch { /* 忽略 */ }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ⑧ 默认音源：GD音乐台
+   *    插件不带任何音源，设置 → 音乐里要自己填两个地址。这里在没有这条音源时
+   *    帮你加一条（搜歌 / 取歌 / 歌词都指向 music-api.gdstudio.xyz）。
+   *    只加一次：删掉以后不会自己长回来；要再加执行 __stiphoniePatch.addGdSource()
+   * ------------------------------------------------------------------ */
+  const GD_SOURCE = {
+    id: 'gd-music',
+    name: 'GD音乐台',
+    enabled: true,
+    search: 'https://music-api.gdstudio.xyz/api.php?types=search&source=netease&name={{query}}&count=30&pages=1',
+    url: 'https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={{id}}&br=320',
+    lyric: 'https://music-api.gdstudio.xyz/api.php?types=lyric&source=netease&id={{id}}',
+    listPath: '',
+    idPath: 'id',
+    titlePath: 'name',
+    artistPath: 'artist',
+    urlPath: 'url',
+    lyricPath: 'lyric',
+  };
+
+  function seedMusicSource() {
+    if (OPTIONS.defaultSource?.enabled === false) return false;
+    try {
+      const music = ttsSettings()?.music;
+      if (!music || !Array.isArray(music.sources)) return false;
+      if (music.sources.some(x => x?.id === GD_SOURCE.id)) return false;
+      try { if (top.localStorage.getItem('stipn.gdSource') === '1') return false; } catch { /* 无痕模式 */ }
+      music.sources.push({...GD_SOURCE});
+      try { top.localStorage.setItem('stipn.gdSource', '1'); } catch { /* 忽略 */ }
+      Promise.resolve(liveCtx()?.saveSettingsDebounced?.()).catch(() => { /* 存不上就下次 */ });
+      setTimeout(() => { try { top.toastr?.info?.('已加入默认音源「GD音乐台」（设置 → 音乐，刷新一次可见）', '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
+      return true;
+    } catch { return false; }
+  }
+  const addGdSource = () => {
+    try { top.localStorage.removeItem('stipn.gdSource'); } catch { /* 忽略 */ }
+    return seedMusicSource();
+  };
 
   /* ------------------------------------------------------------------ *
    * ⑥ 公开接口：按楼层查语音（给目录/楼层管理类插件用）
@@ -1147,7 +1370,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     listenEvents();
     watchMenus();
     installHiddenVoice();
-    captureVoice();
+    installFetchHook();
+    seedMusicSource();
+    setTimeout(seedMusicSource, 4000);        // 插件设置可能还没加载好，再试一次
     installFormatter();
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     let tries = 0;
@@ -1200,7 +1425,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes, hasFloorVoice, getVoicedFloors, getFloorVoiceState, protoReady: () => !!proto };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, protoReady: () => !!proto };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
