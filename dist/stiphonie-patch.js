@@ -3,9 +3,7 @@
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
  *
- *   ① 声波外观     缩小到 65%，播放时平滑追着真实音量起伏（原来的功能）
- *   ② 引号保留     原文用「」『』""，正文里就还显示「」『』""，不再被统一成 “”
- *   ③ 双语去重     「外语（中文）」的对白，不再显示成「中文（中文）」
+ *   ① 声波外观     缩小到 65%，播放时平滑追着真实音量起伏，颜色可自选
  *   ④ 工具按钮     把每层楼右侧的“小手机工具”收进酒馆原生的「⋯ 更多」菜单里
  *   ⑤ 隐藏楼层     隐藏（is_system）的楼也能生成配音，声波也重新显示出来（见 ④-3）
  *   ⑥ 配音带音效   手动配音那次请求里补上「正文音效 / 背景音乐」规则，出标签自动插进正文
@@ -14,13 +12,10 @@
  *   ⑨ 控制面板     魔法棒菜单 →「手机补丁」：Vue 面板，逐项开关，即时生效并存本地
  *
  * 用法：酒馆 → 扩展 → 酒馆助手 →「脚本」→ + 脚本 → 整段粘进来 → 保存 → 刷新页面。
- * 不想要某一项：把它在 OPTIONS 里关掉即可；整套停用就直接停用脚本。
+ * 不想要某一项：面板里关，或改下面 OPTIONS；整套停用就直接停用脚本。
  *
- * 为什么 ②③ 必须改代码而不是只改提示词：
- *   · 插件的 renderDialogue() 把译文写死成 “译文”（core/protocol.js:120），
- *     parseDialogue() 还会先把「」『』统一成 “”（同文件 34 行的 repaired()）。
- *     —— 所以提示词怎么写都改不了显示，只能在渲染后的 DOM 上还原。
- *   · 双语重复则是两头都做：提示词加一条明确规则（根治），DOM 再兜一次底。
+ * 引号和「（中文）」重复这两类问题不再由补丁处理：台词格式用自由正文
+ * （{{角色}}|{{情绪}}|{{文本}}）时，插件自己就不写引号、也不会补一句译文。
  * ========================================================================== */
 {
   // ============================ 开关表 ============================
@@ -34,16 +29,6 @@
       readyDot: true,
       playedLine: true,
       color: '',                              // 空 = 跟主题（插件的 --sttts-quote），填了就固定这个颜色
-    },
-    quotes: {
-      enabled: true,                          // 保住原文的引号样式
-      keepCurly: true,                        // 原文就是 “” 时保持不动
-    },
-    bilingual: {
-      enabled: true,
-      keepOriginal: true,                     // 正文怎么写就怎么显示，波跟在后面（不再换成“译文”）
-      dedupeParen: true,                      // 去掉「中文（中文）」里重复的括号
-      fixPreceding: false,                    // 想在引号里只留中文译文（不要原文）时再打开
     },
     tools: {
       enabled: true,                          // 把工具按钮收进「⋯ 更多」
@@ -85,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.9.1';
+  const VERSION = '1.10.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -195,222 +180,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const m = liveCtx()?.chat?.[id];
     if (!m) return '';
     return String(m.extra?.display_text ?? m.mes ?? '');
-  }
-
-  const PAIRS = { '“': '”', '"': '"', '＂': '＂', '「': '」', '『': '』', '‘': '’' };
-
-  /* 把元素最外层的那对 “ ” 换成别的一对引号（只动文字节点，不动内部标签） */
-  function swapOuterQuotes(el, open, close) {
-    const walker = doc.createTreeWalker(el, 4 /* SHOW_TEXT */);
-    const nodes = [];
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
-    const first = nodes.find(n => n.nodeValue.includes('“'));
-    if (!first) return false;
-    first.nodeValue = first.nodeValue.replace('“', open);
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const at = nodes[i].nodeValue.lastIndexOf('”');
-      if (at >= 0) { nodes[i].nodeValue = nodes[i].nodeValue.slice(0, at) + close + nodes[i].nodeValue.slice(at + 1); return true; }
-    }
-    return true;
-  }
-
-  /* ------------------------------------------------------------------ *
-   * ② 引号保留
-   *    渲染出来的译文永远是 “译文”；原文用的是什么引号，就从原始正文里找回来
-   * ------------------------------------------------------------------ */
-  function fixQuotes(mes, rawText = rawOf(mes)) {
-    if (!OPTIONS.quotes.enabled) return;
-    const units = mes.querySelectorAll('.sttts-utterance[data-sttts-line]');
-    if (!units.length) return;
-    const mesid = Number(mes.getAttribute('mesid'));
-    let cursor = 0;
-    for (const unit of units) {
-      const el = unit.querySelector('.sttts-translation');
-      if (!el) continue;
-      const text = (el.textContent || '').trim();
-      if (text.length < 3) continue;
-      // 只修插件写死的那种 “译文”：别的说明已经处理过（或不是它画的），一律不碰
-      if (text[0] !== '“' || text[text.length - 1] !== '”') continue;
-      const inner = text.slice(1, -1);
-      if (!inner) continue;
-      // 解析前摆正过的那几句：引号样式记在这里，直接照它还原
-      const recorded = desiredQuotes.get(mesid + '\u0000' + inner);
-      if (recorded) {
-        if (swapOuterQuotes(el, recorded[0], recorded[1])) log('引号（记录）', recorded[0] + inner + recorded[1]);
-        continue;
-      }
-      if (!rawText) continue;
-      let at = rawText.indexOf(inner, cursor);
-      if (at < 0) at = rawText.indexOf(inner);
-      if (at < 0) continue;
-      cursor = at + inner.length;
-      const open = rawText[at - 1], close = rawText[at + inner.length];
-      const want = PAIRS[open];
-      if (!want || want !== close) continue;                    // 原文那里不是一对引号：不动
-      if (open === '“' && close === '”' && OPTIONS.quotes.keepCurly) continue;
-      if (swapOuterQuotes(el, open, close)) log('引号', open + inner + close);
-    }
-  }
-
-  /* ------------------------------------------------------------------ *
-   * ③ 双语去重：中文（中文） → 中文
-   * ------------------------------------------------------------------ */
-  const strip = s => String(s).replace(/[\s\p{P}\p{S}]/gu, '');
-
-  function dedupeParen(el) {
-    if (!OPTIONS.bilingual.enabled || !OPTIONS.bilingual.dedupeParen) return;
-    if (el.dataset.stipnDedup) return;
-    if (el.children.length) return;                             // 有内嵌标签就不冒险动
-    const text = el.textContent || '';
-    const outer = /^([“「『"＂])([\s\S]*)([”」』"＂])$/.exec(text.trim());
-    const body = outer ? outer[2] : text;
-    const m = /^([\s\S]*?)\s*[（(]\s*([^（）()]{1,300}?)\s*[）)]\s*$/.exec(body);
-    if (!m) return;
-    const main = m[1].trim(), paren = m[2].trim();
-    if (!main || !paren) return;
-    const a = strip(main), b = strip(paren);
-    if (!a || !b) return;
-    // 括号里的内容就是前半段本身（或前后缀包含），才算重复
-    const same = a === b || (a.length >= 3 && (b.includes(a) || a.includes(b)) && Math.min(a.length, b.length) / Math.max(a.length, b.length) >= 0.8);
-    if (!same) return;
-    const out = (outer ? outer[1] : '') + main + (outer ? outer[3] : '');
-    el.textContent = out;
-    el.dataset.stipnDedup = '1';
-    log('双语去重', text, '→', out);
-  }
-
-  function fixBilingual(mes) {
-    if (!OPTIONS.bilingual.enabled) return;
-    for (const el of mes.querySelectorAll('.sttts-translation')) dedupeParen(el);
-  }
-
-  /* ------------------------------------------------------------------ *
-   * ③-0 正文原样：原文怎么写就怎么显示，波跟在后面
-   *      插件碰到「引号（括号）<tts>」这种写法时，认不出前面那句是台词，
-   *      会把原句留在外面、再补一句“译文”，看起来就是说了两遍。
-   *      这里把补出来的那一句抹掉，只留原句 + 波：
-   *        「hello」（你好）  +  〃
-   * ------------------------------------------------------------------ */
-  const escapeRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  /** 每个 <tts> 标签前面的那段正文，按顺序排 */
-  function tagSegments(raw) {
-    const out = [];
-    const re = /<(?:i-tts|tts)(?=[\s>])[^>]*>[\s\S]{1,3000}?<\/(?:i-tts|tts)>/gi;
-    let last = 0, m;
-    while ((m = re.exec(raw))) { out.push(raw.slice(last, m.index)); last = m.index + m[0].length; }
-    return out;
-  }
-
-  function keepOriginal(mes, rawText = rawOf(mes)) {
-    if (!OPTIONS.bilingual.enabled || !OPTIONS.bilingual.keepOriginal) return;
-    const units = mes.querySelectorAll('.sttts-utterance[data-sttts-line]');
-    if (!units.length) return;
-    if (!rawText) return;
-    const segs = tagSegments(rawText);
-    for (const unit of units) {
-      const i = Number(unit.getAttribute('data-sttts-line'));
-      const seg = segs[i];
-      if (!seg) continue;
-      const el = unit.querySelector('.sttts-translation');
-      if (!el || el.dataset.stipnKeep) continue;
-      const text = (el.textContent || '').trim();
-      if (text.length < 2) continue;
-      const body = text.replace(/^[“"「『＂]/, '').replace(/[”"」』＂]$/, '').trim();
-      if (!body) continue;
-      // 只有“原句确实留在外面”才动手：
-      //   紧贴标签的那个引号内容如果就是这句 → 插件已经把它吃进去了，不能动；
-      //   否则只要原句里出现过带引号的这句（或整段就是这句）→ 说明原句留在外面，抹掉补出来的那句。
-      const tail = seg.trimEnd();
-      const adjacent = /([“"「『＂])([^“”"「」『』＂]{0,600})([”"」』＂])$/.exec(tail);
-      if (adjacent && strip(adjacent[2]) === strip(body)) continue;
-      const quoted = new RegExp(`[“"「『＂]\\s*${escapeRe(body)}\\s*[”"」』＂]`).test(seg);
-      const bare = !/[“"「『＂]/.test(tail) && (tail === body || tail === text);
-      if (!quoted && !bare) continue;
-      el.textContent = '';
-      el.dataset.stipnKeep = '1';
-      log('保留原文，去掉重复的那句', body);
-    }
-  }
-
-  /* ------------------------------------------------------------------ *
-   * ③-2 解析前摆正：外语（中文）<tts>角色|情绪|外语</tts>
-   *      插件的台词格式是「引号里的译文 + 紧挨着的标签」。中间夹一层括号，
-   *      引号就不再“紧挨着”标签，插件会把它当成“标签前面没有译文”，
-   *      于是原句留在原地、又补一句，看起来就是重了两遍。
-   *      这里在插件解析之前把 引号(外语)（中文） 改写成 引号(中文)。
-   *      只在“引号里 == 标签里的原文、括号里是中文、原文不是中文”时动手，
-   *      所以「他说「你好」（笑）」这种不会被误改。
-   * ------------------------------------------------------------------ */
-  const HAN = /\p{Script=Han}/u;
-  const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
-  const HANGUL = /\p{Script=Hangul}/u;
-  const looksForeign = s => KANA.test(s) || HANGUL.test(s) || /[A-Za-z]{2,}/.test(s);
-
-  /** 改写记录：改完之后要还原成哪种引号（键：mesid + 译文） */
-  const desiredQuotes = new Map();
-
-  function rewriteTail(seg, inner, mesid) {
-    const none = { seg, suffix: '' };
-    const parts = inner.replaceAll('｜', '|').split('|');
-    if (parts.length < 2 || parts.length > 3) return none;
-    const said = parts[parts.length - 1].trim();
-    if (!said) return none;
-    const tail = /([“"「『＂])([^“”"「」『』＂\n]{1,600})([”"」』＂])\s*[（(]\s*([^（）()\n]{1,300}?)\s*[）)]\s*$/.exec(seg);
-    if (!tail) {
-      // 连引号都没有（你好<tts>…|你好</tts>）：原句会留在外面、插件再补一句，重复。
-      // 末尾那段就是标签里的原话时，把它摘掉，让插件只补一次。
-      const end = seg.trimEnd();
-      if (said.length >= 2 && end.endsWith(said)) {
-        const before = end.slice(0, -said.length);
-        if (!/[“"「『＂]\s*$/.test(before)) return { seg: before, suffix: '' };
-      }
-      return none;
-    }
-    const [, open, quoted, close, trans] = tail;
-    if (strip(quoted) !== strip(said)) return none;     // 引号里不是标签里的原文：不猜
-    const head = seg.slice(0, tail.index);
-    // 外语原文 + 括号里的中文译文：把括号里的那半提到引号里
-    if (HAN.test(trans) && looksForeign(quoted)) {
-      try { desiredQuotes.set(mesid + '\u0000' + trans, [open, close]); } catch { /* 忽略 */ }
-      log('解析前摆正', seg.slice(tail.index), '→', open + trans + close);
-      return { seg: head + open + trans + close, suffix: '' };
-    }
-    // 中文原句 + 括号里的动作/语气：括号挪到标签后面，省得原句被重复显示一遍
-    if (!looksForeign(quoted)) {
-      return { seg: head + open + quoted + close, suffix: '（' + trans + '）' };
-    }
-    return none;
-  }
-
-  /** 现在生效的台词格式；自由格式（不要译文、正文原样）时不能摆正，否则会把原句换掉 */
-  function activeFormat() {
-    try {
-      const s = ctx?.extensionSettings?.stTtsDialogue;
-      const p = s?.presets?.find(x => x.id === s.activePreset) || s?.presets?.[0];
-      return String(p?.format || '');
-    } catch { return ''; }
-  }
-  function freeFormatNow() {
-    const format = activeFormat();
-    return !!format && !/\{译文\}/.test(format);
-  }
-
-  /** 把每个标签前面那种「引号(外语)（中文）」摆正 */
-  function fixPreceding(text, mesid = -1) {
-    if (freeFormatNow()) return text;
-    const out = [];
-    const tag = /<(?:i-tts|tts)(?=[\s>])[^>]*>[\s\S]{1,3000}?<\/(?:i-tts|tts)>/gi;
-    let last = 0, m;
-    while ((m = tag.exec(text))) {
-      const inner = /^<(?:i-tts|tts)(?=[\s>])[^>]*>([\s\S]*?)<\/(?:i-tts|tts)>$/i.exec(m[0])?.[1] ?? '';
-      const { seg, suffix } = rewriteTail(text.slice(last, m.index), inner, mesid);
-      out.push(seg, m[0], suffix);
-      last = m.index + m[0].length;
-    }
-    if (!out.length) return text;
-    out.push(text.slice(last));
-    return out.join('');
   }
 
   /* ------------------------------------------------------------------ *
@@ -677,7 +446,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       插件工具按钮: doc.querySelectorAll('[data-sttts-tools]').length,
       已搬进更多: doc.querySelectorAll('.stipn-in-extra').length,
       更多容器: doc.querySelectorAll('.extraMesButtons').length,
-      引号与双语: OPTIONS.quotes.enabled || OPTIONS.bilingual.enabled,
       菜单屏蔽: OPTIONS.tools.enabled && OPTIONS.tools.hideDrawInMenu,
       打开的菜单: doc.querySelectorAll('.sttts-context-menu').length,
       语音索引: proto ? '扩展自己的 protocol.js' : '内置简化判断',
@@ -727,12 +495,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         placeTool(mes);
         if (mes.getAttribute('is_system') === 'true') drawHidden(mes);   // 隐藏楼层也要有波（同步假渲染）
         const hasLines = !!mes.querySelector('.sttts-utterance');
-        if (hasLines) {
-          const raw = rawOf(mes);                            // 一次，两个修正共用
-          keepOriginal(mes, raw);
-          fixQuotes(mes, raw);
-          fixBilingual(mes);
-        }
         const id = Number(mes.getAttribute('mesid'));
         if (hasLines && Number.isFinite(id) &&
             mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
@@ -1206,7 +968,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 出厂值：面板只存“和它不一样”的项 */
   const PANEL_DEFAULTS = JSON.parse(JSON.stringify(OPTIONS));
   const WAND_ID = 'stipn-wand-entry';
-  const PANEL_TABS = ['外观', '文本', '菜单', '隐藏楼层', '配音', '音乐', '其他'];
+  const PANEL_TABS = ['外观', '菜单', '隐藏楼层', '配音', '音乐', '其他'];
   const PANEL_ITEMS = [
     {tab:'外观', path:'waves.enabled', label:'声波图标', type:'switch'},
     {tab:'外观', path:'waves.scale', label:'大小', type:'range', min:0.4, max:1.2, step:0.05},
@@ -1215,12 +977,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'外观', path:'waves.readyDot', label:'就绪圆点', type:'switch'},
     {tab:'外观', path:'waves.playedLine', label:'播过标记', type:'switch'},
     {tab:'外观', path:'waves.color', label:'颜色', type:'color'},
-    {tab:'文本', path:'quotes.enabled', label:'保留原文引号', type:'switch'},
-    {tab:'文本', path:'quotes.keepCurly', label:'弯引号也保留', type:'switch'},
-    {tab:'文本', path:'bilingual.enabled', label:'双语处理', type:'switch'},
-    {tab:'文本', path:'bilingual.keepOriginal', label:'正文原样', type:'switch'},
-    {tab:'文本', path:'bilingual.dedupeParen', label:'去重复括号', type:'switch'},
-    {tab:'文本', path:'bilingual.fixPreceding', label:'解析前摆正', type:'switch'},
     {tab:'菜单', path:'tools.enabled', label:'收进更多', type:'switch'},
     {tab:'菜单', path:'tools.hideDrawInMenu', label:'隐藏生图', type:'switch'},
     {tab:'菜单', path:'tools.iconScale', label:'图标大小', type:'range', min:0.6, max:1, step:0.05},
@@ -1706,7 +1462,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } else {
       indexDirty = true;
     }
-    if (desiredQuotes.size > 400) desiredQuotes.clear();
     broadcast(Number.isFinite(n) && n >= 0 ? [n] : []);
   }
 
@@ -1820,20 +1575,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return true;
   }
 
-  /* 解析前摆正：挂在插件自己的钩子前面（它是 BEFORE_REGEX / order 100） */
-  function installFormatter() {
-    if (!OPTIONS.bilingual.enabled || !OPTIONS.bilingual.fixPreceding) return;
-    const mf = ctx?.messageFormatter, stage = mf?.stage;
-    if (!mf?.addHook || !stage?.BEFORE_REGEX) { log('这个酒馆没有消息格式钩子，解析前摆正跳过'); return; }
-    mf.addHook((text, meta) => {
-      try {
-        if (!text || meta?.isUser || meta?.isSystem || meta?.isReasoning || meta?.messageId < 0) return text;
-        return fixPreceding(String(text), Number(meta.messageId));
-      } catch { return text; }
-    }, { stage: stage.BEFORE_REGEX, order: 50 });
-    log('解析前摆正已挂上');
-  }
-
   function start() {
     loadPanel();                               // 面板里存过的选择，先落到 OPTIONS 上
     injectCSS();
@@ -1843,7 +1584,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     installFetchHook();
     seedMusicSource();
     setTimeout(seedMusicSource, 4000);        // 插件设置可能还没加载好，再试一次
-    installFormatter();
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     mountWand();
     let tries = 0;
@@ -1860,8 +1600,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       setTimeout(() => pass(), 1200);
       console.info(TAG + ' v' + VERSION + ' 已生效：' + [
         OPTIONS.waves.enabled && '声波 ' + Math.round(OPTIONS.waves.scale * 100) + '%',
-        OPTIONS.quotes.enabled && '引号保留',
-        OPTIONS.bilingual.enabled && '双语去重',
         OPTIONS.tools.enabled && ('工具按钮进「更多」' + (OPTIONS.tools.hideDrawInMenu ? '（菜单里去掉生图）' : '')),
         OPTIONS.hiddenVoice?.enabled !== false && '隐藏楼层可配音',
       ].filter(Boolean).join(' · '));
@@ -1904,7 +1642,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, openPanel, resetPanel, hotUpdate, protoReady: () => !!proto };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, openPanel, resetPanel, hotUpdate, protoReady: () => !!proto };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
