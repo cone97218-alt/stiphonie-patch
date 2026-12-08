@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.10.1';
+  const VERSION = '1.10.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -346,15 +346,19 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /** 隐藏楼层也要有波：同步地“当作没隐藏”重画一次（没有 await，不存盘） */
+  const HIDDEN_TAG = /<(?:i-tts|tts|sfx|ambience|bgm)(?=[\s/>])/i;
   function drawHidden(mes) {
     if (!hiddenOn() || OPTIONS.hiddenVoice?.render === false) return;
-    if (mes.querySelector('[data-sttts-line]')) return;                  // 已经有波了
     if (mes.querySelector('.edit_textarea,#curEditTextarea')) return;    // 正在编辑，不动
+    const box = mes.querySelector('.mes_text');
+    if (!box) return;
+    // 只有“标签还裸露在正文里”才需要重画：画出来以后 textContent 里就没有 <tts>/<sfx> 了
+    if (!HIDDEN_TAG.test(box.textContent || '')) return;
     const id = Number(mes.getAttribute('mesid'));
     const c = liveCtx(), m = c?.chat?.[id];
     if (!m?.is_system) return;
     const raw = rawOf(mes);
-    if (!/<(?:i-tts|tts)(?=[\s/>])/i.test(raw)) return;                  // 没有标签就不用画
+    if (!HIDDEN_TAG.test(raw)) return;
     const last = hiddenDrawn.get(id);
     if (last && last.raw === raw && Date.now() - last.at < 800) return;  // 别和插件自己的重画打架
     hiddenDrawn.set(id, {raw, at: Date.now()});
@@ -394,6 +398,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (!Number.isFinite(id) || id < 0 || !m?.is_system) return;
       // 这层已经有台词标签时，「整楼生成语音」只合成、不改正文，根本不需要动隐藏标记
       if (/生成语音/.test((item.textContent || '').trim()) && hasVoiceTags(id)) return;
+      // 面板里把「临时取消隐藏」关了：说一句，别让人以为按钮坏了
+      if (OPTIONS.hiddenVoice?.write === false) {
+        try { top.toastr?.info?.('这层楼是隐藏的：配音需要先在面板打开「临时取消隐藏」', '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
+        event.preventDefault(); event.stopImmediatePropagation();
+        return;
+      }
       if (!beginUnhide(id)) { event.preventDefault(); event.stopImmediatePropagation(); }
     };
     // 页面要关了：先把标记改回内存里（存不上就靠下次打开时的恢复记录）

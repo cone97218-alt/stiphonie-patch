@@ -1,1 +1,1 @@
-{"version":"1.10.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["删除：菜单的兜底扫描（sweepMenus，每 2 秒翻一遍 body，observer 已经覆盖）","解耦：「隐藏生图」不再依赖「收进更多」，不搬按钮也能单独隐藏生图","顺手：面板里改动会立刻作用到已经开着的菜单"]}
+{"version":"1.10.2","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["隐藏楼层：「显示声波」扩展到 <sfx>/<ambience>/<bgm>，只有音效的隐藏楼也正常显示","隐藏楼层：改用“标签还裸露在正文里”判断要不要重画，不会反复重画","隐藏楼层：面板关掉「临时取消隐藏」后点配音会给一句提示（以前是静默吞掉点击）"]}
