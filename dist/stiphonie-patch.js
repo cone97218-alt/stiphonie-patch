@@ -85,7 +85,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.9.0';
+  const VERSION = '1.9.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -140,17 +140,16 @@
 }
 #chat#chat [data-sttts-state="ready"]{background:none}
 #chat#chat [data-sttts-state="played"]{background:none}
-${w.color ? `#chat#chat [data-sttts-bar]{background:${w.color}}
-#chat#chat [data-sttts-wave]::after{background:${w.color}}` : ''}
+${w.color ? `#chat#chat [data-sttts-bar]{background:${w.color}}` : ''}
 ${w.readyDot ? `#chat#chat [data-sttts-state="ready"] [data-sttts-wave]::after{
   content:'';position:absolute;left:50%;top:calc(100% + ${raw(slack)});
   width:${raw(dotW)};height:${raw(dotW)};margin-left:${raw(-dotW / 2)};
-  border-radius:50%;background:currentColor;pointer-events:none;
+  border-radius:50%;background:${w.color || 'currentColor'};pointer-events:none;
 }` : ''}
 ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::after{
   content:'';position:absolute;left:50%;top:calc(100% + ${raw(slack)});
   width:${raw(lineW)};height:${raw(lineH)};margin-left:${raw(-lineW / 2)};
-  border-radius:1px;background:currentColor;pointer-events:none;
+  border-radius:1px;background:${w.color || 'currentColor'};pointer-events:none;
 }` : ''}
 @media (prefers-reduced-motion: reduce){
   #chat#chat [data-sttts-bar]{transition:none!important}
