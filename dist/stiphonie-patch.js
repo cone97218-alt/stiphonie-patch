@@ -11,6 +11,7 @@
  *   ⑥ 配音带音效   手动配音那次请求里补上「正文音效 / 背景音乐」规则，出标签自动插进正文
  *   ⑦ 默认音源     设置 → 音乐里没有音源时，自动加「GD音乐台」（网易云 / JOOX）
  *   ⑧ 正文干净     正文请求里剪掉音效/配乐/台词规则，标签只在手动配音那次请求里出
+ *   ⑨ 控制面板     魔法棒菜单 →「手机补丁」：Vue 面板，逐项开关，即时生效并存本地
  *
  * 用法：酒馆 → 扩展 → 酒馆助手 →「脚本」→ + 脚本 → 整段粘进来 → 保存 → 刷新页面。
  * 不想要某一项：把它在 OPTIONS 里关掉即可；整套停用就直接停用脚本。
@@ -83,7 +84,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.7.0';
+  const VERSION = '1.8.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1196,6 +1197,236 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   };
 
   /* ------------------------------------------------------------------ *
+   * ⑨ 控制面板：魔法棒菜单 →「手机补丁」（Vue 3，改完即时生效，存 localStorage）
+   *    显示的是 OPTIONS 里的值；面板只改值，不碰插件。
+   * ------------------------------------------------------------------ */
+  const PANEL_KEY = 'stipn.panel';
+  /** 出厂值：面板只存“和它不一样”的项 */
+  const PANEL_DEFAULTS = JSON.parse(JSON.stringify(OPTIONS));
+  const WAND_ID = 'stipn-wand-entry';
+  const PANEL_TABS = ['外观', '文本', '菜单', '隐藏楼层', '配音', '音乐', '其他'];
+  const PANEL_ITEMS = [
+    {tab:'外观', path:'waves.enabled', label:'声波图标', type:'switch'},
+    {tab:'外观', path:'waves.scale', label:'大小', type:'range', min:0.4, max:1.2, step:0.05},
+    {tab:'外观', path:'waves.smoothMs', label:'起伏平滑', type:'range', min:0, max:400, step:20, unit:'ms'},
+    {tab:'外观', path:'waves.staggerMs', label:'错峰', type:'range', min:0, max:40, step:2, unit:'ms'},
+    {tab:'外观', path:'waves.readyDot', label:'就绪圆点', type:'switch'},
+    {tab:'外观', path:'waves.playedLine', label:'播过标记', type:'switch'},
+    {tab:'文本', path:'quotes.enabled', label:'保留原文引号', type:'switch'},
+    {tab:'文本', path:'quotes.keepCurly', label:'弯引号也保留', type:'switch'},
+    {tab:'文本', path:'bilingual.enabled', label:'双语处理', type:'switch'},
+    {tab:'文本', path:'bilingual.keepOriginal', label:'正文原样', type:'switch'},
+    {tab:'文本', path:'bilingual.dedupeParen', label:'去重复括号', type:'switch'},
+    {tab:'文本', path:'bilingual.fixPreceding', label:'解析前摆正', type:'switch'},
+    {tab:'菜单', path:'tools.enabled', label:'收进更多', type:'switch'},
+    {tab:'菜单', path:'tools.hideDrawInMenu', label:'隐藏生图', type:'switch'},
+    {tab:'菜单', path:'tools.iconScale', label:'图标大小', type:'range', min:0.6, max:1, step:0.05},
+    {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'允许配音', type:'switch'},
+    {tab:'隐藏楼层', path:'hiddenVoice.write', label:'临时取消隐藏', type:'switch'},
+    {tab:'隐藏楼层', path:'hiddenVoice.render', label:'显示声波', type:'switch'},
+    {tab:'配音', path:'voiceExtras.enabled', label:'补音效配乐', type:'switch'},
+    {tab:'配音', path:'voiceExtras.sounds', label:'音效', type:'switch'},
+    {tab:'配音', path:'voiceExtras.bgm', label:'配乐', type:'switch'},
+    {tab:'配音', path:'storyPrompt.strip', label:'正文不写标签', type:'switch'},
+    {tab:'配音', path:'storyPrompt.all', label:'正文只留故事', type:'switch'},
+    {tab:'音乐', path:'defaultSource.enabled', label:'自动加音源', type:'switch'},
+    {tab:'音乐', action:'gd', label:'重新添加 GD 音乐台', type:'button'},
+    {tab:'其他', path:'publicApi', label:'目录接口', type:'switch'},
+    {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch'},
+    {tab:'其他', path:'debug', label:'调试日志', type:'switch'},
+    {tab:'其他', action:'diagnose', label:'自检', type:'button'},
+  ];
+  const PANEL_CSS_ID = 'stipn-panel-css';
+  let panelApp = null, panelBox = null, vueLoading = null;
+
+  const getPath = (obj, p) => p.split('.').reduce((o, k) => o?.[k], obj);
+  const setPath = (obj, p, v) => {
+    const keys = p.split('.'), last = keys.pop();
+    let at = obj;
+    for (const k of keys) { if (typeof at[k] !== 'object' || at[k] === null) at[k] = {}; at = at[k]; }
+    at[last] = v;
+  };
+  /** 只存和默认值不一样的那几项：以后改了默认值，用户那边不会卡在旧值上 */
+  function savePanel() {
+    try {
+      const out = {};
+      for (const item of PANEL_ITEMS) {
+        if (!item.path) continue;
+        const v = getPath(OPTIONS, item.path);
+        if (v !== getPath(PANEL_DEFAULTS, item.path)) out[item.path] = v;
+      }
+      top.localStorage.setItem(PANEL_KEY, JSON.stringify(out));
+    } catch { /* 无痕模式 */ }
+  }
+  function loadPanel() {
+    try {
+      const saved = JSON.parse(top.localStorage.getItem(PANEL_KEY) || '{}');
+      for (const [p, v] of Object.entries(saved || {})) {
+        if (typeof v !== typeof getPath(PANEL_DEFAULTS, p)) continue;
+        setPath(OPTIONS, p, v);
+      }
+    } catch { /* 忽略 */ }
+  }
+  function resetPanel() {
+    for (const item of PANEL_ITEMS) if (item.path) setPath(OPTIONS, item.path, getPath(PANEL_DEFAULTS, item.path));
+    try { top.localStorage.removeItem(PANEL_KEY); } catch { /* 忽略 */ }
+    afterPanelChange('waves.enabled');
+  }
+
+  /** 改了某个开关之后：该重画的马上重画 */
+  function afterPanelChange(path) {
+    try {
+      if (String(path).startsWith('waves.')) { removeCSS(); injectCSS(); }
+      if (/^(waves|quotes|bilingual|tools|hiddenVoice)\./.test(path)) { needsFull = true; pass(true); }
+      if (path === 'publicApi') { if (OPTIONS.publicApi === false) restorePublicApi(); else installPublicApi(); }
+      if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
+      if (String(path).startsWith('defaultSource')) seedMusicSource();
+    } catch { /* 忽略 */ }
+  }
+  function refreshFetchHook() {
+    try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
+    originalFetch = null;
+    installFetchHook();
+  }
+
+  function panelCSS() {
+    if (doc.getElementById(PANEL_CSS_ID)) return;
+    const style = doc.createElement('style');
+    style.id = PANEL_CSS_ID;
+    style.textContent = `
+.stipn-mask{position:fixed;inset:0;z-index:2147483200;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;font:14px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+.stipn-card{width:min(420px,100%);max-height:82vh;display:flex;flex-direction:column;border-radius:14px;overflow:hidden;background:var(--SmartThemeBlurTintColor,#1e1e26);color:var(--SmartThemeBodyColor,#e8e8ef);border:1px solid var(--SmartThemeBorderColor,#3a3a48);box-shadow:0 18px 50px rgba(0,0,0,.5)}
+.stipn-head{display:flex;align-items:center;gap:8px;padding:12px 14px;font-weight:600;border-bottom:1px solid var(--SmartThemeBorderColor,#3a3a48)}
+.stipn-head small{margin-left:auto;font-weight:400;opacity:.55;font-size:12px}
+.stipn-head button{border:0;background:none;color:inherit;font-size:20px;line-height:1;padding:0 4px;cursor:pointer;opacity:.7}
+.stipn-tabs{display:flex;gap:2px;padding:8px 10px 0;flex-wrap:wrap}
+.stipn-tabs button{border:0;background:none;color:inherit;opacity:.55;font:inherit;font-size:13px;padding:5px 10px;border-radius:8px;cursor:pointer}
+.stipn-tabs button[data-on="1"]{opacity:1;background:rgba(255,255,255,.1)}
+.stipn-body{overflow:auto;padding:6px 14px 10px}
+.stipn-row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid rgba(128,128,128,.15);cursor:pointer}
+.stipn-row:last-child{border-bottom:0}
+.stipn-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stipn-row input[type=checkbox]{appearance:none;flex:0 0 38px;width:38px;height:22px;border-radius:99px;background:rgba(128,128,128,.4);position:relative;cursor:pointer;transition:background .15s}
+.stipn-row input[type=checkbox]::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
+.stipn-row input[type=checkbox]:checked{background:#4c9aff}
+.stipn-row input[type=checkbox]:checked::after{transform:translateX(16px)}
+.stipn-row input[type=range]{flex:0 0 120px;accent-color:#4c9aff}
+.stipn-val{flex:0 0 48px;text-align:right;font-variant-numeric:tabular-nums;opacity:.7;font-size:13px}
+.stipn-foot{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--SmartThemeBorderColor,#3a3a48)}
+.stipn-foot button{flex:1;border:1px solid var(--SmartThemeBorderColor,#3a3a48);background:rgba(255,255,255,.06);color:inherit;font:inherit;font-size:13px;padding:8px;border-radius:9px;cursor:pointer}
+.stipn-foot button:active{transform:scale(.98)}`;
+    doc.head.append(style);
+  }
+
+  /** 先拿到 Vue：CDN 两个源都试 */
+  function loadVue() {
+    if (top.Vue?.createApp) return Promise.resolve(top.Vue);
+    if (vueLoading) return vueLoading;
+    const urls = ['https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js', 'https://unpkg.com/vue@3.5.13/dist/vue.global.prod.js'];
+    vueLoading = new Promise((resolve, reject) => {
+      const next = i => {
+        if (i >= urls.length) return reject(Error('Vue 没下载成功（检查网络或代理）'));
+        const s = doc.createElement('script');
+        s.src = urls[i];
+        s.onload = () => (top.Vue?.createApp ? resolve(top.Vue) : next(i + 1));
+        s.onerror = () => next(i + 1);
+        doc.head.append(s);
+      };
+      next(0);
+    });
+    return vueLoading;
+  }
+
+  function buildPanel(Vue) {
+    const {h, createApp, reactive} = Vue;
+    const self = {tab: PANEL_TABS[0], open: true, version: VERSION};
+    return createApp({
+      data() { return {tab: self.tab, state: reactive(Object.fromEntries(PANEL_ITEMS.filter(i => i.path).map(i => [i.path, getPath(OPTIONS, i.path)])))}; },
+      methods: {
+        set(item, value) {
+          this.state[item.path] = value;
+          setPath(OPTIONS, item.path, value);
+          savePanel();
+          afterPanelChange(item.path);
+        },
+        run(item) {
+          if (item.action === 'gd') { const n = addGdSource(); top.toastr?.info?.(n ? '已添加，刷新页面后出现在音源列表' : '已经加过了', '小手机·补丁'); }
+          else if (item.action === 'diagnose') diagnose();
+        },
+        reset() { resetPanel(); for (const i of PANEL_ITEMS) if (i.path) this.state[i.path] = getPath(OPTIONS, i.path); top.toastr?.info?.('已恢复默认', '小手机·补丁'); },
+        close() { hidePanel(); },
+        row(item) {
+          const at = this.tab === item.tab;
+          if (!at) return null;
+          if (item.type === 'button') return h('div', {class: 'stipn-row', onClick: () => this.run(item)}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
+          const value = this.state[item.path];
+          if (item.type === 'range') {
+            return h('label', {class: 'stipn-row'}, [
+              h('span', {class: 'stipn-name'}, item.label),
+              h('input', {type: 'range', min: item.min, max: item.max, step: item.step, value, onInput: e => this.set(item, Number(e.target.value))}),
+              h('span', {class: 'stipn-val'}, String(value) + (item.unit || '')),
+            ]);
+          }
+          return h('label', {class: 'stipn-row'}, [
+            h('span', {class: 'stipn-name'}, item.label),
+            h('input', {type: 'checkbox', checked: !!value, onChange: e => this.set(item, e.target.checked)}),
+          ]);
+        },
+      },
+      render() {
+        return h('div', {class: 'stipn-mask', onClick: e => { if (e.target === e.currentTarget) this.close(); }}, [
+          h('div', {class: 'stipn-card'}, [
+            h('div', {class: 'stipn-head'}, ['手机补丁', h('small', 'v' + VERSION), h('button', {onClick: () => this.close()}, '×')]),
+            h('div', {class: 'stipn-tabs'}, PANEL_TABS.map(t => h('button', {type: 'button', 'data-on': t === this.tab ? '1' : '0', onClick: () => { this.tab = t; }}, t))),
+            h('div', {class: 'stipn-body'}, PANEL_ITEMS.map(item => this.row(item)).filter(Boolean)),
+            h('div', {class: 'stipn-foot'}, [h('button', {type: 'button', onClick: () => this.reset()}, '恢复默认'), h('button', {type: 'button', onClick: () => this.close()}, '关闭')]),
+          ]),
+        ]);
+      },
+    });
+  }
+
+  function openPanel() {
+    if (panelApp) { panelBox.style.display = ''; return; }
+    loadVue().then(Vue => {
+      panelCSS();
+      panelBox = doc.createElement('div');
+      panelBox.id = 'stipn-panel-box';
+      doc.body.append(panelBox);
+      panelApp = buildPanel(Vue);
+      panelApp.mount(panelBox);
+    }).catch(error => {
+      try { top.toastr?.error?.(error.message, '手机补丁'); } catch { /* 忽略 */ }
+    });
+  }
+  function hidePanel() {
+    if (!panelBox) return;
+    panelBox.style.display = 'none';
+  }
+  function closePanel() {
+    panelApp?.unmount?.();
+    panelApp = null;
+    panelBox?.remove();
+    panelBox = null;
+  }
+
+  /** 魔法棒菜单里加一行「手机补丁」（酒馆的菜单可能还没画出来，等一会儿） */
+  function mountWand() {
+    let tries = 0;
+    const mount = () => {
+      if (doc.getElementById(WAND_ID)) return;
+      const menu = doc.getElementById('extensionsMenu');
+      if (!menu) { if (tries++ < 60) setTimeout(mount, 500); return; }
+      const box = doc.createElement('div');
+      box.className = 'extension_container';
+      box.innerHTML = `<div id="${WAND_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0"><div class="fa-solid fa-mobile-screen extensionsMenuExtensionButton"></div><span>手机补丁</span></div>`;
+      box.firstElementChild.addEventListener('click', openPanel);
+      menu.append(box);
+    };
+    mount();
+  }
+
+  /* ------------------------------------------------------------------ *
    * ⑥ 公开接口：按楼层查语音（给目录/楼层管理类插件用）
    *    纯数据：只读 context().chat[...].mes，不碰 DOM、不联网、不合成、不改记录。
    *    真相来源：动态 import 扩展自己的 core/protocol.js（同一份模块、同一个
@@ -1460,6 +1691,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   function start() {
+    loadPanel();                               // 面板里存过的选择，先落到 OPTIONS 上
     injectCSS();
     listenEvents();
     watchMenus();
@@ -1469,6 +1701,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     setTimeout(seedMusicSource, 4000);        // 插件设置可能还没加载好，再试一次
     installFormatter();
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
+    mountWand();
     let tries = 0;
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
@@ -1501,8 +1734,20 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     clearTimeout(timer);
     for (const fn of cleanups.splice(0)) { try { fn(); } catch { /* 忽略 */ } }
     removeCSS();
+    closePanel();
+    doc.getElementById(PANEL_CSS_ID)?.remove();
+    doc.getElementById(WAND_ID)?.closest('.extension_container')?.remove();
+    doc.getElementById(WAND_ID)?.remove();
     for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra');
-    // 把 window.stIphonie 还原成扩展原来的对象，别留一个空壳兼容层
+    restorePublicApi();
+    // 抓包时包过 fetch 的话，还原回去（关掉之后不能再动网络）
+    try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
+    try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
+    console.info(TAG + ' 已停用');
+  }
+
+  /** 把 window.stIphonie 还原成扩展原来的对象，别留一个空壳兼容层 */
+  function restorePublicApi() {
     try {
       const desc = Object.getOwnPropertyDescriptor(top, 'stIphonie');
       if (desc?.get) {
@@ -1510,16 +1755,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         else delete top.stIphonie;
       }
     } catch { /* 忽略 */ }
-    // 抓包时包过 fetch 的话，还原回去（关掉之后不能再动网络）
-    try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
-    try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
-    console.info(TAG + ' 已停用');
   }
 
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, protoReady: () => !!proto };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, openPanel, resetPanel, protoReady: () => !!proto };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

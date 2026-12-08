@@ -1,1 +1,1 @@
-{"version":"1.7.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增：正文请求里剪掉插件的「音效 / 配乐 / 台词」三段规则，正文不再冒出任何标签","标签只在手动配音那一次请求里出现（配合 1.6.0 的注入与写回）","开关：OPTIONS.storyPrompt.strip / .all（all=true 连别的插件规则也剪）"]}
+{"version":"1.8.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增：魔法棒菜单 →「手机补丁」控制面板（Vue 3，7 个 Tab、24 项开关/滑杆 + 自检、加音源、恢复默认）","面板改完即时生效，选择存在 localStorage，只记和出厂值不同的项","第一次打开面板时才从 CDN 载入 Vue"]}
