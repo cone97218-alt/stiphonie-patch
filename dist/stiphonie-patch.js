@@ -55,7 +55,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.2.5';
+  const VERSION = '1.2.6';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -590,17 +590,21 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return cut ? cut[0] : text.slice(0, 1500);
   }
 
-  /* 插件的单独配音规则里写死了这句：“旁白、动作、心理描写和没说出口的话都不要。”
-     于是带星号的心声永远拿不到标签。这里在请求发出去之前把这一句换成允许心声的版本。
-     只动这一个分句，别的一个字不碰；插件哪天改了措辞就自动跳过（控制台会提示）。 */
+  /* 插件的单独配音规则里写死了这句：
+       “找出正文里每一句角色真正说出口的台词（一般在引号里）；旁白、动作、心理描写和没说出口的话都不要。”
+     于是带星号的心声永远拿不到标签。这里在请求发出去之前把整句换成允许心声的版本。
+     先按整句换；插件改了措辞就退回按后半句换；都不中就不动（控制台会提示）。 */
+  const RULE_OLD = '找出正文里每一句角色真正说出口的台词（一般在引号里）；旁白、动作、心理描写和没说出口的话都不要。';
+  const RULE_NEW = '找出正文里每一句角色真正说出口的台词（一般在引号或直角引号里），以及正文里被 *…* 包住的心声（情绪字段开头写「心声·」）；旁白、动作和其他没说出口的话都不要。';
   const SKIP_CLAUSE = '；旁白、动作、心理描写和没说出口的话都不要。';
-  const ALLOW_CLAUSE = '，以及正文里被 *…* 或 **…** 包住的心声（情绪字段开头写「心声·」）；旁白、动作和其他没说出口的话都不要。';
+  const ALLOW_CLAUSE = '，以及正文里被 *…* 包住的心声（情绪字段开头写「心声·」）；旁白、动作和其他没说出口的话都不要。';
 
   function patchVoicePrompt(body) {
     if (!OPTIONS.voice?.includeInner) return body;
     const text = String(body);
-    if (!text.includes(SKIP_CLAUSE)) return body;
-    return text.replace(SKIP_CLAUSE, ALLOW_CLAUSE);
+    if (text.includes(RULE_OLD)) return text.replace(RULE_OLD, RULE_NEW);
+    if (text.includes(SKIP_CLAUSE)) return text.replace(SKIP_CLAUSE, ALLOW_CLAUSE);
+    return body;
   }
 
   /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
