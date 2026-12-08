@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.17.1';
+  const VERSION = '1.17.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -566,6 +566,28 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
       } catch (e) { log('处理出错', e); }
     }
+  }
+
+  /** 把楼层里像“标签残留”的文字抓出来（用户看不到控制台时用页面底部那块） */
+  const SUSPICIOUS = /class="|data-|\/span|\/button|<span|<button/i;
+  function probeLeaks() {
+    const found = [];
+    try {
+      for (const mes of doc.querySelectorAll('#chat .mes[mesid]')) {
+        const box = mes.querySelector('.mes_text');
+        const text = String(box?.textContent || '');
+        const at = text.search(SUSPICIOUS);
+        if (at < 0) continue;
+        found.push('第 ' + mes.getAttribute('mesid') + ' 楼：\n…' + text.slice(Math.max(0, at - 60), at + 300) + '…');
+        if (found.length >= 3) break;
+      }
+    } catch { /* 忽略 */ }
+    const report = found.length
+      ? '【看起来像标签残留的文字】\n\n' + found.join('\n\n')
+      : '【没找到像标签残留的文字】\n\n页面上如果还有乱码，麻烦手动复制一小段发我。';
+    try { console.info(TAG + '\n' + report); } catch { /* 忽略 */ }
+    try { showCatch(report); } catch { /* 忽略 */ }
+    try { top.toastr?.info?.(found.length ? '找到 ' + found.length + ' 处可疑文字，已贴到页面底部' : '没找到可疑文字', '小手机·补丁'); } catch { /* 忽略 */ }
   }
 
   /* ------------------------------------------------------------------ *
@@ -1238,6 +1260,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'其他', path:'repairTags', label:'修复被吃掉的标签', type:'switch', hint:'有的美化卡会把渲染结果里的 < > 删掉；开了就把那些按钮按原样重建回来'},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求的正文和模型返回贴到页面底部，排错用"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
+    {tab:'其他', action:'probe', label:'看看坏掉的文字', type:'button', hint:'把楼层里像“标签残留”的文字抓出来贴到底部，复制发给作者就能定位'},
     {tab:'其他', action:'repair', label:'立即修复一遍', type:'button', hint:"把整本聊天的楼层过一遍，重建被吃掉的标签，并告诉你修好了几处"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
   ];
@@ -1499,6 +1522,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           afterPanelChange(item.path);
         },
         run(item) {
+          if (item.action === 'probe') { probeLeaks(); return; }
           if (item.action === 'repair') {
             const before = repairCount;
             needsFull = true; pass(true);
