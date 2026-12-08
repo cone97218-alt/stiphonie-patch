@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.8';
+  const VERSION = '1.19.9';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1110,7 +1110,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
               showCatch(report, focus);
               try { top.toastr?.info?.('配音请求已贴在页面底部，点「只看重点」直接看补丁加的规则', '小手机·补丁'); } catch { /* 忽略 */ }
             }
-            maybeExtras(answer);
+            maybeExtras(answer, floorFromRequest(init?.body));
           }).catch(() => { /* 读不到就算了 */ });
         }
       } catch { /* 忽略 */ }
@@ -1485,14 +1485,85 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return out;
   }
 
-  function maybeExtras(answer) {
+  /**
+   * 从配音请求体里认出这次配的是哪一层楼。
+   * 插件内部知道 id，但不会告诉我们；好在它的请求里带着【这段正文】＝那一层楼的正文，
+   * 拿它去和每层楼的 mes 对，比“用户最后点了谁”可靠得多（转述时两边文字一样也不会认错）。
+   */
+  function requestStoryText(body) {
+    try {
+      const json = JSON.parse(String(body ?? ''));
+      const list = Array.isArray(json?.messages) ? json.messages : null;
+      if (!list) return '';
+      const all = list.map(m => (typeof m?.content === 'string' ? m.content : '')).join('\n');
+      const at = all.indexOf('【这段正文】');
+      if (at < 0) return '';
+      return all.slice(at + '【这段正文】'.length).replace(/【[^】]*】[\s\S]*$/, '').trim();
+    } catch { return ''; }
+  }
+
+  /** 拿正文里几段有辨识度的片段当fingerprint，看哪层楼对得上 */
+  function floorFromRequest(body) {
+    const text = requestStoryText(body).replace(/\s+/g, ' ').trim();
+    if (text.length < 8) return -1;
+    const probes = [];
+    const step = Math.max(16, Math.floor(text.length / 4));
+    for (let at = 0; at < text.length && probes.length < 4; at += step) {
+      const p = text.slice(at, at + 20).trim();
+      if (p.length >= 8) probes.push(p);
+    }
+    if (!probes.length) probes.push(text.slice(0, 20));
+    const chat = liveCtx()?.chat || [];
+    let best = -1, bestScore = 0;
+    for (let i = chat.length - 1; i >= 0; i--) {
+      const m = chat[i];
+      if (!m || m.is_user || m.is_system) continue;
+      const hay = String(m.mes ?? '').replace(/\s+/g, ' ');
+      const score = probes.filter(p => hay.includes(p)).length;
+      if (score > bestScore) { best = i; bestScore = score; }
+    }
+    return bestScore >= Math.min(2, probes.length) ? best : -1;
+  }
+
+  /**
+   * 插件写完某层楼的正文时会调 ctx.updateMessageBlock(id, message)（host-pictures 的 redrawMessage）。
+   * 包一层就能拿到**确切楼层号**，不用猜。
+   */
+  let lastBlockId = -1, lastBlockAt = 0;
+  function installBlockWatch() {
+    try {
+      const c = liveCtx();
+      if (!c || typeof c.updateMessageBlock !== 'function' || c.updateMessageBlock.__stipnWatch) return;
+      const orig = c.updateMessageBlock;
+      const wrapped = function (id, message, ...rest) {
+        lastBlockId = Number(id);
+        lastBlockAt = Date.now();
+        return orig.call(this, id, message, ...rest);
+      };
+      wrapped.__stipnWatch = true;
+      c.updateMessageBlock = wrapped;
+      log('已接管 updateMessageBlock，能直接拿到写入的楼层号');
+    } catch { /* 忽略 */ }
+  }
+  /** 最近这一分钟内插件刚重画过的那层楼（配音写完就在这儿） */
+  const recentBlock = () => (lastBlockId >= 0 && Date.now() - lastBlockAt < 120000 ? lastBlockId : -1);
+
+  function maybeExtras(answer, asked) {
     const {rows, sounds, bgm} = readExtras(answer);
     extrasTrace = [`解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
     if (!sounds.length && !bgm) { extrasTrace.push('没有可写的标签'); appendCatchTrace(); return; }
-    const floors = replyFloors();
-    const floor = voiceFloor();
+    // 认楼层：① 插件刚重画过的那层（最准）② 请求正文对得上的那层 ③ 最近的角色回复
+    const fromRequest = Number.isFinite(asked) && asked >= 0 && liveCtx()?.chat?.[asked] ? asked : -1;
+    const watched = recentBlock();
+    const watchedOk = watched >= 0 && liveCtx()?.chat?.[watched] && !liveCtx().chat[watched].is_user;
+    const floors = [...new Set([watchedOk ? watched : -1, fromRequest, ...replyFloors()].filter(i => i >= 0))];
+    const floor = floors[0] ?? voiceFloor();
     const m = liveCtx()?.chat?.[floor];
     if (!m) { extrasTrace.push('找不到角色回复楼层，不写'); appendCatchTrace(); return; }
+    extrasTrace.push(watchedOk ? `插件刚重画第 ${watched + 1} 楼`
+      : fromRequest >= 0 ? `按请求正文认到第 ${fromRequest + 1} 楼`
+      : '认不出楼层，退回最近的角色回复');
+    appendCatchTrace();
     const job = {floor, floors: floors.length ? floors : [floor], rows, sounds, bgm, before: String(m.mes ?? ''), last: 0};
     // 已经写进去了（插件比我们读回得快）：直接当作“刚写完”
     if (rows.length && rows.every(r => job.before.includes(r.voiced))) job.last = Date.now();
@@ -1796,6 +1867,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
     originalFetch = null;
     installFetchHook();
+    installBlockWatch();
   }
 
   /** 手动热更新：抓最新脚本就地替换（脚本自己会先 stop 旧版），带 cache-buster 绕开 CDN 缓存 */
@@ -2457,6 +2529,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     watchMenus();
     installHiddenVoice();
     installFetchHook();
+    installBlockWatch();
+    setTimeout(installBlockWatch, 3000);      // 扩展可能比补丁晚加载
+    setTimeout(installBlockWatch, 9000);
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
