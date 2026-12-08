@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.10.2';
+  const VERSION = '1.11.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -965,28 +965,29 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   const PANEL_DEFAULTS = JSON.parse(JSON.stringify(OPTIONS));
   const WAND_ID = 'stipn-wand-entry';
   const PANEL_TABS = ['外观', '菜单', '隐藏楼层', '配音', '音乐', '其他'];
+  // parent：总开关关掉时，这一项变灰不可点
   const PANEL_ITEMS = [
-    {tab:'外观', path:'waves.enabled', label:'声波图标', type:'switch'},
-    {tab:'外观', path:'waves.scale', label:'大小', type:'range', min:0.4, max:1.2, step:0.05},
-    {tab:'外观', path:'waves.smoothMs', label:'起伏平滑', type:'range', min:0, max:400, step:20, unit:'ms'},
-    {tab:'外观', path:'waves.staggerMs', label:'错峰', type:'range', min:0, max:40, step:2, unit:'ms'},
-    {tab:'外观', path:'waves.readyDot', label:'就绪圆点', type:'switch'},
-    {tab:'外观', path:'waves.playedLine', label:'播过标记', type:'switch'},
-    {tab:'外观', path:'waves.color', label:'颜色', type:'color'},
-    {tab:'菜单', path:'tools.enabled', label:'收进更多', type:'switch'},
-    {tab:'菜单', path:'tools.hideDrawInMenu', label:'隐藏生图', type:'switch'},
-    {tab:'菜单', path:'tools.iconScale', label:'图标大小', type:'range', min:0.6, max:1, step:0.05},
-    {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'允许配音', type:'switch'},
-    {tab:'隐藏楼层', path:'hiddenVoice.write', label:'临时取消隐藏', type:'switch'},
-    {tab:'隐藏楼层', path:'hiddenVoice.render', label:'显示声波', type:'switch'},
-    {tab:'配音', path:'voiceExtras.enabled', label:'补音效配乐', type:'switch'},
-    {tab:'配音', path:'voiceExtras.sounds', label:'音效', type:'switch'},
-    {tab:'配音', path:'voiceExtras.bgm', label:'配乐', type:'switch'},
-    {tab:'配音', path:'storyPrompt.strip', label:'正文不写标签', type:'switch'},
-    {tab:'配音', path:'storyPrompt.all', label:'正文只留故事', type:'switch'},
-    {tab:'音乐', path:'defaultSource.enabled', label:'自动加音源', type:'switch'},
-    {tab:'音乐', action:'gd', label:'重新添加 GD 音乐台', type:'button'},
-    {tab:'其他', path:'publicApi', label:'目录接口', type:'switch'},
+    {tab:'外观', path:'waves.enabled', label:'接管声波', type:'switch'},
+    {tab:'外观', path:'waves.scale', label:'大小', type:'range', min:0.4, max:1.2, step:0.05, parent:'waves.enabled'},
+    {tab:'外观', path:'waves.smoothMs', label:'起伏平滑', type:'range', min:0, max:400, step:20, unit:'ms', parent:'waves.enabled'},
+    {tab:'外观', path:'waves.staggerMs', label:'错峰', type:'range', min:0, max:40, step:2, unit:'ms', parent:'waves.enabled'},
+    {tab:'外观', path:'waves.color', label:'颜色', type:'color', parent:'waves.enabled'},
+    {tab:'外观', path:'waves.readyDot', label:'就绪圆点', type:'switch', parent:'waves.enabled'},
+    {tab:'外观', path:'waves.playedLine', label:'播过横线', type:'switch', parent:'waves.enabled'},
+    {tab:'菜单', path:'tools.enabled', label:'按钮收进「更多」', type:'switch'},
+    {tab:'菜单', path:'tools.iconScale', label:'图标大小', type:'range', min:0.6, max:1, step:0.05, parent:'tools.enabled'},
+    {tab:'菜单', path:'tools.hideDrawInMenu', label:'菜单里隐藏生图', type:'switch'},
+    {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'补丁接管隐藏楼', type:'switch'},
+    {tab:'隐藏楼层', path:'hiddenVoice.write', label:'允许生成配音', type:'switch', parent:'hiddenVoice.enabled'},
+    {tab:'隐藏楼层', path:'hiddenVoice.render', label:'重画楼里的标签', type:'switch', parent:'hiddenVoice.enabled'},
+    {tab:'配音', path:'voiceExtras.enabled', label:'配音时补写标签', type:'switch'},
+    {tab:'配音', path:'voiceExtras.sounds', label:'补音效', type:'switch', parent:'voiceExtras.enabled'},
+    {tab:'配音', path:'voiceExtras.bgm', label:'补配乐', type:'switch', parent:'voiceExtras.enabled'},
+    {tab:'配音', path:'storyPrompt.strip', label:'正文里不写标签', type:'switch'},
+    {tab:'配音', path:'storyPrompt.all', label:'正文只留故事', type:'switch', parent:'storyPrompt.strip'},
+    {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch'},
+    {tab:'音乐', action:'gd', label:'重新添加 GD 音乐台', type:'button', parent:'defaultSource.enabled'},
+    {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch'},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch'},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch'},
     {tab:'其他', action:'diagnose', label:'自检', type:'button'},
@@ -1112,6 +1113,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 .stipn-body{overflow:auto;padding:6px 14px 10px}
 .stipn-row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--stipn-line,rgba(255,255,255,.14));cursor:pointer}
 .stipn-row:last-child{border-bottom:0}
+.stipn-row.stipn-off{opacity:.35;cursor:default}
+.stipn-row.stipn-off input,.stipn-row.stipn-off button{pointer-events:none}
 .stipn-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stipn-row input[type=checkbox]{appearance:none;flex:0 0 38px;width:38px;height:22px;border-radius:99px;background:var(--stipn-chip,rgba(128,128,128,.4));position:relative;cursor:pointer;transition:background .15s}
 .stipn-row input[type=checkbox]::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
@@ -1211,6 +1214,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       data() { return {tab: self.tab, busy: false, state: reactive(Object.fromEntries(PANEL_ITEMS.filter(i => i.path).map(i => [i.path, getPath(OPTIONS, i.path)])))}; },
       methods: {
         set(item, value) {
+          if (item.parent && this.state[item.parent] === false) return;   // 总开关关着：子项改了也不认
           this.state[item.path] = value;
           setPath(OPTIONS, item.path, value);
           savePanel();
@@ -1237,33 +1241,38 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         row(item) {
           const at = this.tab === item.tab;
           if (!at) return null;
-          if (item.type === 'button') return h('div', {class: 'stipn-row', onClick: () => this.run(item)}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
+          // 总开关关掉 → 变灰、点不动
+          const off = !!item.parent && this.state[item.parent] === false;
+          const cls = 'stipn-row' + (off ? ' stipn-off' : '');
+          if (item.type === 'button') {
+            return h('div', {class: cls, onClick: () => { if (!off) this.run(item); }}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
+          }
           const value = this.state[item.path];
           if (item.type === 'color') {
-            return h('label', {class: 'stipn-row'}, [
+            return h('label', {class: cls}, [
               h('span', {class: 'stipn-name'}, item.label),
               h('span', {class: 'stipn-val'}, value ? value : '跟主题'),
               h('input', {
-                type: 'color', value: value || '#7aa2f7',
+                type: 'color', value: value || '#7aa2f7', disabled: off,
                 onInput: e => this.set(item, e.target.value),
                 onChange: e => this.set(item, e.target.value),
               }),
               h('button', {
-                type: 'button', class: 'stipn-mini', title: '跟主题',
-                onClick: e => { e.preventDefault(); e.stopPropagation(); this.set(item, ''); },
+                type: 'button', class: 'stipn-mini', title: '跟主题', disabled: off,
+                onClick: e => { e.preventDefault(); e.stopPropagation(); if (!off) this.set(item, ''); },
               }, '↺'),
             ]);
           }
           if (item.type === 'range') {
-            return h('label', {class: 'stipn-row'}, [
+            return h('label', {class: cls}, [
               h('span', {class: 'stipn-name'}, item.label),
-              h('input', {type: 'range', min: item.min, max: item.max, step: item.step, value, onInput: e => this.set(item, Number(e.target.value))}),
+              h('input', {type: 'range', min: item.min, max: item.max, step: item.step, value, disabled: off, onInput: e => this.set(item, Number(e.target.value))}),
               h('span', {class: 'stipn-val'}, String(value) + (item.unit || '')),
             ]);
           }
-          return h('label', {class: 'stipn-row'}, [
+          return h('label', {class: cls}, [
             h('span', {class: 'stipn-name'}, item.label),
-            h('input', {type: 'checkbox', checked: !!value, onChange: e => this.set(item, e.target.checked)}),
+            h('input', {type: 'checkbox', checked: !!value, disabled: off, onChange: e => this.set(item, e.target.checked)}),
           ]);
         },
       },
