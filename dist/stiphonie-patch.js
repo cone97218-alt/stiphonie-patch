@@ -47,6 +47,7 @@
     voiceExtras: {
       sounds: true,                           // 音效库开着时才补（设置 → 音效 → 正文音效）
       bgm: true,                              // 背景音乐没关时才补（设置 → 音乐）
+      soundRule: '',                          // 自己改的音效规则；空 = 用补丁内置那份
     },
     // 默认音源：列表里没有这条时帮你加一条（刷新一次页面才在设置里看到）
     defaultSource: {
@@ -70,7 +71,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.12';
+  const VERSION = '1.20.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1244,6 +1245,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   const BGM_RULE_TEXT = [
     '在正文最开头单独一行写 <bgm>歌名 - 歌手</bgm>，歌名和歌手写原文（方便搜到）。场景和情绪没变时不写，继续放上一首。',
   ].join('\n');
+  /** 面板「音效规则」编辑框里显示/恢复的那一份（占位符保留原样） */
+  const defaultSoundRule = () => SOUND_RULE_TEXT;
 
   /** 把 {{氛围音}} / {{音效}} 换成音效库里真实的名字（一个名字都没有时，连标题行一起删掉） */
   function fillSoundRule(names) {
@@ -1251,15 +1254,27 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return SOUND_RULE_TEXT.split('\n').map(line => {
       if (line.includes('{{氛围音}}')) return amb ? line.replace('{{氛围音}}', amb) : '';
       if (line.includes('{{音效}}')) return sfx ? line.replace('{{音效}}', sfx) : '';
+      if (line.includes('{{名单}}')) {
+        const all = [...(names?.ambience || []), ...(names?.sfx || [])].join('、');
+        if (!all) return '';
+        return line.replace('{{名单}}', all);
+      }
       if (line.includes('名字从下面的列表里选') && !amb && !sfx) return '';
       return line;
     }).filter(line => line !== '').join('\n');
   }
   const fillRule = (custom, fallback) => String(custom ?? '').trim() || fallback;
 
-  /** 音效规则用补丁这一份（覆盖插件的）；配乐规则仍然用插件自己的（设置里能改） */
+  /** 面板里改过就用面板那份（同样支持 {{氛围音}} / {{音效}} / {{名单}}），没改过用补丁内置的 */
   function patchSoundRule(names) {
-    return fillSoundRule(names);
+    const custom = String(OPTIONS.voiceExtras?.soundRule || '').trim();
+    if (!custom) return fillSoundRule(names);
+    const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
+    return custom
+      .replaceAll('{{氛围音}}', amb)
+      .replaceAll('{{音效}}', sfx)
+      .replaceAll('{{名单}}', [...(names?.ambience || []), ...(names?.sfx || [])].join('、'))
+      .trim();
   }
   function pluginBgmRule(s) {
     try {
@@ -1807,6 +1822,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'隐藏楼层', path:'hiddenVoice.write', label:'允许生成配音', type:'switch', parent:'hiddenVoice.enabled', hint:"点配音时临时取消隐藏，写完自动改回；中途关页面下次打开补回"},
     {tab:'隐藏楼层', path:'hiddenVoice.render', label:'重画楼里的标签', type:'switch', parent:'hiddenVoice.enabled', hint:"把隐藏楼里的台词/音效/配乐标签重画成按钮，不存盘、模型看不到"},
     {tab:'注入', path:'voiceExtras.sounds', label:'配音时补音效', type:'switch', need:'sounds', hint:'手动配音那一次请求里加音效规则，写回的 <sfx>/<ambience> 插在对应台词后面'},
+    {tab:'注入', path:'voiceExtras.soundRule', label:'音效规则文本', type:'text', rows:12, parent:'voiceExtras.sounds', hint:'补丁注入给模型的音效规则。点开可以改，空着＝用补丁内置那份；支持 {{氛围音}} {{音效}} {{名单}} 三个占位符，会被替换成音效库里的真实名字'},
     {tab:'注入', path:'voiceExtras.bgm', label:'配音时补配乐', type:'switch', need:'bgm', hint:'手动配音那一次请求里加配乐规则，写回的 <bgm> 放正文最前面'},
     {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
@@ -1986,6 +2002,19 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 .stipn-mini:hover{opacity:1}
 .stipn-val{flex:0 0 48px;text-align:right;font-variant-numeric:tabular-nums;opacity:.7;font-size:13px}
 .stipn-foot{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--stipn-line,rgba(255,255,255,.14))}
+/* 音效规则编辑框：默认折叠，展开后可编辑，大屏一层铺满 */
+.stipn-text{display:block;padding:8px 0;border-bottom:1px solid var(--stipn-line,rgba(255,255,255,.14))}
+.stipn-text:last-child{border-bottom:0}
+.stipn-text.stipn-off{opacity:.35;cursor:default}
+.stipn-text-head{display:flex;align-items:center;gap:12px;cursor:pointer}
+.stipn-caret{flex:0 0 14px;opacity:.6;font-size:12px;text-align:center}
+.stipn-text-body{margin-top:8px}
+.stipn-text-body textarea{width:100%;box-sizing:border-box;font:12px/1.55 ui-monospace,Consolas,monospace;color:inherit;background:var(--stipn-field,rgba(128,128,128,.14));border:1px solid var(--stipn-line,rgba(255,255,255,.18));border-radius:8px;padding:8px;resize:vertical;min-height:120px}
+.stipn-text-foot{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+.stipn-text-foot .stipn-mini{flex:0 0 auto;width:auto;padding:4px 10px;border:1px solid var(--stipn-line,rgba(255,255,255,.18));border-radius:7px;font-size:12px}
+.stipn-big{width:min(920px,96vw);height:min(86vh,900px);max-height:none}
+.stipn-big-text{flex:1;width:100%;box-sizing:border-box;margin:0;padding:12px;font:13px/1.6 ui-monospace,Consolas,monospace;color:inherit;background:var(--stipn-field,rgba(128,128,128,.12));border:0;border-top:1px solid var(--stipn-line,rgba(255,255,255,.14));resize:none}
+
 .stipn-foot button{flex:1;border:1px solid var(--stipn-line,rgba(255,255,255,.14));background:var(--stipn-chip,rgba(255,255,255,.06));color:inherit;font:inherit;font-size:13px;padding:8px;border-radius:9px;cursor:pointer}
 .stipn-foot button:active{transform:scale(.98)}`;
     doc.head.append(style);
@@ -2070,8 +2099,21 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const {h, createApp, reactive} = Vue;
     const self = {tab: PANEL_TABS[0], open: true, version: VERSION};
     return createApp({
-      data() { return {tab: self.tab, busy: false, state: reactive(Object.fromEntries(PANEL_ITEMS.filter(i => i.path).map(i => [i.path, getPath(OPTIONS, i.path)])))}; },
+      data() { return {tab: self.tab, busy: false, openText: '', bigText: '', draft: '', state: reactive(Object.fromEntries(PANEL_ITEMS.filter(i => i.path).map(i => [i.path, getPath(OPTIONS, i.path)])))}; },
       methods: {
+        toggleText(item) {
+          this.openText = this.openText === item.path ? '' : item.path;
+        },
+        bigEdit(item) {
+          this.bigText = item.path;
+          this.draft = String(this.state[item.path] || '') || defaultSoundRule();
+        },
+        saveBig() {
+          const path = this.bigText;
+          this.bigText = '';
+          const item = PANEL_ITEMS.find(i => i.path === path);
+          if (item) this.set(item, this.draft === defaultSoundRule() ? '' : this.draft);
+        },
         set(item, value) {
           if (item.parent && this.state[item.parent] === false) return;   // 总开关关着：子项改了也不认
           if (item.need && !(PLUGIN_NEED[item.need]?.() ?? true)) return;  // 插件那边没开：也不认
@@ -2202,6 +2244,29 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             return h('div', {class: cls, title: hint, onClick: () => { if (!off) this.run(item); }}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
           }
           const value = this.state[item.path];
+          if (item.type === 'text') {
+            // 默认折叠：点标题展开，展开后是普通文本框；「大屏编辑」铺满整个面板
+            const open = this.openText === item.path;
+            const custom = String(value || '').trim();
+            return h('div', {class: cls + ' stipn-text', title: hint, 'data-open': open ? '1' : '0'}, [
+              h('div', {class: 'stipn-text-head', onClick: () => { if (!off) this.toggleText(item); }}, [
+                h('span', {class: 'stipn-name'}, item.label),
+                h('span', {class: 'stipn-val'}, custom ? '已改过' : '用默认的'),
+                h('span', {class: 'stipn-caret'}, open ? '▾' : '▸'),
+              ]),
+              open ? h('div', {class: 'stipn-text-body'}, [
+                h('textarea', {
+                  rows: item.rows || 10, spellcheck: false, disabled: off,
+                  value: custom || defaultSoundRule(),
+                  onInput: e => this.set(item, e.target.value || ''),
+                }),
+                h('div', {class: 'stipn-text-foot'}, [
+                  h('button', {type: 'button', class: 'stipn-mini', disabled: off, onClick: () => this.set(item, '')}, '恢复默认'),
+                  h('button', {type: 'button', class: 'stipn-mini', disabled: off, onClick: () => this.bigEdit(item)}, '大屏编辑'),
+                ]),
+              ]) : null,
+            ]);
+          }
           if (item.type === 'color') {
             return h('label', {class: cls, title: hint}, [
               h('span', {class: 'stipn-name'}, item.label),
@@ -2231,6 +2296,23 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         },
       },
       render() {
+        if (this.bigText) {
+          return h('div', {class: 'stipn-mask'}, [
+            h('div', {class: 'stipn-card stipn-big'}, [
+              h('div', {class: 'stipn-head'}, ['大屏编辑：音效规则',
+                h('button', {type: 'button', title: '关闭', onClick: () => { this.bigText = ''; }}, '×')]),
+              h('textarea', {
+                class: 'stipn-big-text', spellcheck: false,
+                value: this.draft, onInput: e => { this.draft = e.target.value; },
+              }),
+              h('div', {class: 'stipn-foot'}, [
+                h('button', {type: 'button', onClick: () => { this.draft = defaultSoundRule(); }}, '恢复默认'),
+                h('button', {type: 'button', onClick: () => this.saveBig()}, '保存'),
+                h('button', {type: 'button', onClick: () => { this.bigText = ''; }}, '取消'),
+              ]),
+            ]),
+          ]);
+        }
         return h('div', {class: 'stipn-mask', onClick: e => { if (e.target === e.currentTarget) this.close(); }}, [
           h('div', {class: 'stipn-card'}, [
             h('div', {class: 'stipn-head'}, [
