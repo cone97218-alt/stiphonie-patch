@@ -48,7 +48,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -267,7 +267,16 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const said = parts[parts.length - 1].trim();
     if (!said) return none;
     const tail = /([“"「『＂])([^“”"「」『』＂\n]{1,600})([”"」』＂])\s*[（(]\s*([^（）()\n]{1,300}?)\s*[）)]\s*$/.exec(seg);
-    if (!tail) return none;
+    if (!tail) {
+      // 连引号都没有（你好<tts>…|你好</tts>）：原句会留在外面、插件再补一句，重复。
+      // 末尾那段就是标签里的原话时，把它摘掉，让插件只补一次。
+      const end = seg.trimEnd();
+      if (said.length >= 2 && end.endsWith(said)) {
+        const before = end.slice(0, -said.length);
+        if (!/[“"「『＂]\s*$/.test(before)) return { seg: before, suffix: '' };
+      }
+      return none;
+    }
     const [, open, quoted, close, trans] = tail;
     if (strip(quoted) !== strip(said)) return none;     // 引号里不是标签里的原文：不猜
     const head = seg.slice(0, tail.index);
@@ -284,8 +293,22 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return none;
   }
 
+  /** 现在生效的台词格式；自由格式（不要译文、正文原样）时不能摆正，否则会把原句换掉 */
+  function activeFormat() {
+    try {
+      const s = ctx?.extensionSettings?.stTtsDialogue;
+      const p = s?.presets?.find(x => x.id === s.activePreset) || s?.presets?.[0];
+      return String(p?.format || '');
+    } catch { return ''; }
+  }
+  function freeFormatNow() {
+    const format = activeFormat();
+    return !!format && !/\{译文\}/.test(format);
+  }
+
   /** 把每个标签前面那种「引号(外语)（中文）」摆正 */
   function fixPreceding(text, mesid = -1) {
+    if (freeFormatNow()) return text;
     const out = [];
     const tag = /<(?:i-tts|tts)(?=[\s>])[^>]*>[\s\S]{1,3000}?<\/(?:i-tts|tts)>/gi;
     let last = 0, m;
@@ -462,7 +485,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, fixPreceding };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, fixPreceding, desiredQuotes };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
