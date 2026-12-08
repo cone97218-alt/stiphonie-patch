@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.11.0';
+  const VERSION = '1.11.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -981,8 +981,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'隐藏楼层', path:'hiddenVoice.write', label:'允许生成配音', type:'switch', parent:'hiddenVoice.enabled'},
     {tab:'隐藏楼层', path:'hiddenVoice.render', label:'重画楼里的标签', type:'switch', parent:'hiddenVoice.enabled'},
     {tab:'配音', path:'voiceExtras.enabled', label:'配音时补写标签', type:'switch'},
-    {tab:'配音', path:'voiceExtras.sounds', label:'补音效', type:'switch', parent:'voiceExtras.enabled'},
-    {tab:'配音', path:'voiceExtras.bgm', label:'补配乐', type:'switch', parent:'voiceExtras.enabled'},
+    {tab:'配音', path:'voiceExtras.sounds', label:'补音效', type:'switch', parent:'voiceExtras.enabled', need:'sounds'},
+    {tab:'配音', path:'voiceExtras.bgm', label:'补配乐', type:'switch', parent:'voiceExtras.enabled', need:'bgm'},
     {tab:'配音', path:'storyPrompt.strip', label:'正文里不写标签', type:'switch'},
     {tab:'配音', path:'storyPrompt.all', label:'正文只留故事', type:'switch', parent:'storyPrompt.strip'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch'},
@@ -1002,6 +1002,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (const k of keys) { if (typeof at[k] !== 'object' || at[k] === null) at[k] = {}; at = at[k]; }
     at[last] = v;
   };
+  /** 这两项还要插件自己开着才有效，面板里跟着一起变灰 */
+  const PLUGIN_NEED = {
+    sounds: () => ttsSettings()?.sounds?.enabled === true,
+    bgm: () => { const m = ttsSettings()?.music; return !!(m?.bgm && m.bgm !== 'off'); },
+  };
+  const NEED_HINT = {sounds: '插件里「正文音效」没开', bgm: '插件里「背景音乐」是关的'};
   /** 只存和默认值不一样的那几项：以后改了默认值，用户那边不会卡在旧值上 */
   function savePanel() {
     try {
@@ -1215,6 +1221,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       methods: {
         set(item, value) {
           if (item.parent && this.state[item.parent] === false) return;   // 总开关关着：子项改了也不认
+          if (item.need && !(PLUGIN_NEED[item.need]?.() ?? true)) return;  // 插件那边没开：也不认
           this.state[item.path] = value;
           setPath(OPTIONS, item.path, value);
           savePanel();
@@ -1241,11 +1248,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         row(item) {
           const at = this.tab === item.tab;
           if (!at) return null;
-          // 总开关关掉 → 变灰、点不动
-          const off = !!item.parent && this.state[item.parent] === false;
+          // 总开关关掉、或插件那边的开关没开 → 变灰、点不动
+          const offParent = !!item.parent && this.state[item.parent] === false;
+          const offPlugin = !!item.need && !(PLUGIN_NEED[item.need]?.() ?? true);
+          const off = offParent || offPlugin;
           const cls = 'stipn-row' + (off ? ' stipn-off' : '');
+          const hint = offPlugin ? (NEED_HINT[item.need] || '') : '';
           if (item.type === 'button') {
-            return h('div', {class: cls, onClick: () => { if (!off) this.run(item); }}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
+            return h('div', {class: cls, title: hint, onClick: () => { if (!off) this.run(item); }}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
           }
           const value = this.state[item.path];
           if (item.type === 'color') {
@@ -1270,7 +1280,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
               h('span', {class: 'stipn-val'}, String(value) + (item.unit || '')),
             ]);
           }
-          return h('label', {class: cls}, [
+          return h('label', {class: cls, title: hint}, [
             h('span', {class: 'stipn-name'}, item.label),
             h('input', {type: 'checkbox', checked: !!value, disabled: off, onChange: e => this.set(item, e.target.checked)}),
           ]);
