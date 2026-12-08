@@ -69,7 +69,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.13.0';
+  const VERSION = '1.14.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -260,6 +260,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   const HIDDEN_ACK = 'stipn.hiddenVoiceAck';
   const HIDDEN_ITEMS = [/生成语音/, /标注台词/];
   const HIDDEN_END = /整楼语音未完成|已准备 \d+ 句语音|这层的语音已就绪|这层台词还没有配置音色|未匹配到正文台词|这层楼里没有找到台词|这层还没有可配音的台词|楼层内容已变化|已写入并保存正文|配好了 \d+ 句台词/;
+  const HIDDEN_FAIL = /这层楼不是角色的回复|楼层内容已变化|没有找到台词|没有可配音|请先到「存储空间」|配音没有开|这层楼不是角色/;
   const hiddenDrawn = new Map();
   let lastMesid = -1, unhideJob = null, unhideTimer = 0;
 
@@ -273,14 +274,45 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /** 第一次先说明一次：这一步会往正文里写字，而且会临时动到隐藏标记 */
+  const acked = () => { try { return top.localStorage.getItem(HIDDEN_ACK) === '1'; } catch { return false; } };
+  function ackOnce() { try { top.localStorage.setItem(HIDDEN_ACK, '1'); } catch { /* 忽略 */ } }
   function askUnhideOnce() {
-    if (typeof top.confirm !== 'function') return true;
-    try { if (top.localStorage.getItem(HIDDEN_ACK)) return true; } catch { /* 无痕模式 */ }
-    const ok = top.confirm('这层楼是隐藏的（酒馆不会把它发给模型）。\n\n'
-      + '配音要往正文里写台词标签，插件对隐藏楼层一律拒绝，所以这次会先临时取消隐藏，写完保存后立刻改回。\n\n'
-      + '万一中途关掉页面，下次打开会自动改回隐藏。继续吗？');
-    if (ok) { try { top.localStorage.setItem(HIDDEN_ACK, '1'); } catch { /* 忽略 */ } }
-    return !!ok;
+    if (acked()) return Promise.resolve(true);
+    return askDialog({
+      title: '隐藏楼配音',
+      text: '这层楼是隐藏的，酒馆不会把它发给模型。\n\n'
+        + '配音要往正文里写台词标签，插件对隐藏楼一律拒绝，所以这次会先临时取消隐藏，写完保存后立刻改回。\n\n'
+        + '万一中途关掉页面，下次打开会自动改回隐藏。',
+      ok: '继续',
+    }).then(ok => { if (ok) ackOnce(); return ok; });
+  }
+
+  /** 和面板同风格的确认框（不用浏览器默认那种） */
+  function askDialog({title = '', text = '', ok = '确定', cancel = '取消'}) {
+    return new Promise(resolve => {
+      try { panelCSS(); } catch { /* 忽略 */ }
+      const box = doc.createElement('div');
+      box.className = 'stipn-mask';
+      box.style.zIndex = '2147483300';
+      const card = doc.createElement('div');
+      card.className = 'stipn-card';
+      card.style.maxWidth = '360px';
+      card.innerHTML = '<div class="stipn-head"><span></span><button type="button" data-x aria-label="关闭">×</button></div>'
+        + '<div class="stipn-body"><p data-text style="margin:0;white-space:pre-wrap;line-height:1.65"></p></div>'
+        + '<div class="stipn-foot"><button type="button" data-cancel></button><button type="button" data-ok></button></div>';
+      card.querySelector('.stipn-head span').textContent = title;
+      card.querySelector('[data-text]').textContent = text;
+      card.querySelector('[data-cancel]').textContent = cancel;
+      card.querySelector('[data-ok]').textContent = ok;
+      box.append(card);
+      doc.body.append(box);
+      try { applyPanelColors(box); } catch { /* 忽略 */ }
+      const done = value => { box.remove(); resolve(value); };
+      card.querySelector('[data-ok]').addEventListener('click', () => done(true));
+      card.querySelector('[data-cancel]').addEventListener('click', () => done(false));
+      card.querySelector('[data-x]').addEventListener('click', () => done(false));
+      box.addEventListener('click', e => { if (e.target === box) done(false); });
+    });
   }
 
   /** 点「整楼生成语音 / 重新标注台词」之前：把这层楼的隐藏标记临时摘掉 */
@@ -289,9 +321,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (!m || !m.is_system) return true;            // 本来就没隐藏：插件自己会跑
     if (unhideJob) return true;                     // 已经有一单在跑
     if (OPTIONS.hiddenVoice?.write === false) return false;
-    if (!askUnhideOnce()) return false;
     m.is_system = false;
-    unhideJob = {id, chat: chatIdNow(c), body: String(m.mes ?? ''), since: Date.now(), changed: 0, msg: m};
+    unhideJob = {id, chat: chatIdNow(c), body: String(m.mes ?? ''), since: Date.now(), changed: 0, msg: m, requested: false};
     recSet({chat: unhideJob.chat, id, at: Date.now()});
     try { top.toastr?.info?.('这层楼是隐藏的：先临时取消隐藏，配音写完会自己改回', '小手机·补丁', {timeOut: 5000}); } catch { /* 忽略 */ }
     clearInterval(unhideTimer);
@@ -306,6 +337,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (chatIdNow(c) !== job.chat) return void endUnhide(false, true);   // 换聊天了：内存改回，记录留着
     const m = c.chat?.[job.id];
     if (!m) return void endUnhide(false, true);
+    // 配音请求还没发出去之前，被别人的重画/save 改回隐藏：再摘一次（不是我们想收尾）
+    if (m.is_system && !job.requested && Date.now() - job.since < 8000) { m.is_system = false; return; }
     if (m.is_system) return void endUnhide(false);                      // 已经是隐藏了
     const body = String(m.mes ?? '');
     if (body !== job.body) { job.body = body; job.changed = Date.now(); job.msg = m; }
@@ -372,7 +405,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (!t || typeof t.info !== 'function' || t.info.__stipnWatch) return;
     const original = t.info.bind(t);
     const patched = (message, ...rest) => {
-      try { if (unhideJob && HIDDEN_END.test(String(message ?? ''))) setTimeout(() => endUnhide(true), 900); } catch { /* 忽略 */ }
+      try {
+        const text = String(message ?? '');
+        if (unhideJob) {
+          if (HIDDEN_END.test(text)) setTimeout(() => endUnhide(true), 900);
+          // 插件报错了：顺手把“这一刻的标记状态”告诉用户，方便判断到底是哪一步没过
+          else if (HIDDEN_FAIL.test(text)) setTimeout(() => diagnoseHiddenFail(), 400);
+        }
+      } catch { /* 忽略 */ }
       return original(message, ...rest);
     };
     patched.__stipnWatch = true;
@@ -382,16 +422,39 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { /* 忽略 */ }
   }
 
+  /** 插件在配音时报错：把当时的标记状态说出来，别让人猜 */
+  function diagnoseHiddenFail() {
+    try {
+      const job = unhideJob;
+      const m = job ? liveCtx()?.chat?.[job.id] : null;
+      const state = m ? (m.is_system ? '还是隐藏' : '已取消隐藏') : '拿不到这层楼';
+      top.toastr?.warning?.(`补丁诊断：这层楼现在${state}`
+        + (job ? `，请求${job.requested ? '已发出' : '没发出'}` : '，没有进行中的任务'),
+        '小手机·补丁', {timeOut: 8000});
+    } catch { /* 忽略 */ }
+  }
+
   function installHiddenVoice() {
     if (!hiddenOn()) return;
+    let replayItem = null;                 // 我们自己重新点的那一下：放行，不再拦
     const remember = event => {
       const mes = event.target?.closest?.('.mes[mesid]');
       if (mes) lastMesid = Number(mes.getAttribute('mesid'));
     };
-    // 菜单项自己的 click 监听在按钮上（冒泡），document 捕获比它早一步：标记能在插件读之前改掉
+    /** 先吞掉这一下，再替用户点一次：这样“临时取消隐藏”一定在插件读之前生效 */
+    const replay = item => {
+      if (!item.isConnected) {
+        try { top.toastr?.info?.('菜单已经关掉了，请再点一次', '小手机·补丁'); } catch { /* 忽略 */ }
+        return;
+      }
+      replayItem = item;
+      item.click();
+    };
+    // 菜单项自己的 click 监听在按钮上（冒泡），document 捕获比它早一步
     const onClick = event => {
       const item = event.target?.closest?.('.sttts-context-menu button[role="menuitem"]');
       if (!item) return;
+      if (replayItem === item) { replayItem = null; return; }        // 我们放行的第二次点击
       if (!HIDDEN_ITEMS.some(re => re.test((item.textContent || '').trim()))) return;
       const id = lastMesid, m = liveCtx()?.chat?.[id];
       if (!Number.isFinite(id) || id < 0 || !m?.is_system) return;
@@ -403,7 +466,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         event.preventDefault(); event.stopImmediatePropagation();
         return;
       }
-      if (!beginUnhide(id)) { event.preventDefault(); event.stopImmediatePropagation(); }
+      // 收下这次点击，自己决定什么时候继续
+      event.preventDefault(); event.stopImmediatePropagation();
+      const go = () => { beginUnhide(id); replay(item); };
+      if (acked()) go();
+      else askUnhideOnce().then(ok => { if (ok) go(); });
     };
     // 页面要关了：先把标记改回内存里（存不上就靠下次打开时的恢复记录）
     const onHide = () => {
@@ -621,17 +688,22 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /** 请求体里的正文（解成正常文字，不显示转义） */
+  /** 把请求里**全部**提示词按顺序排成可读的样子（抓包用） */
   function formatBody(body) {
-    let text = String(body);
+    const raw = String(body ?? '');
+    let list = null;
     try {
-      const json = JSON.parse(text);
-      const messages = json?.messages || json?.prompt;
-      const list = Array.isArray(messages) ? messages : [];
-      const hit = list.map(m => String(m?.content ?? '')).find(t => t.includes('【这段正文】')) || String(list.at(-1)?.content ?? '');
-      if (hit) text = hit;
-    } catch { /* 不是 JSON 就原样 */ }
-    const cut = text.match(/【这段正文】[\s\S]{0,1500}/);
-    return cut ? cut[0] : text.slice(0, 1500);
+      const json = JSON.parse(raw);
+      if (Array.isArray(json?.messages)) list = json.messages;
+      else if (typeof json?.prompt === 'string') return '【prompt】\n' + json.prompt;
+    } catch { /* 不是 JSON：原样给 */ }
+    if (!list) return raw.slice(0, 20000);
+    const parts = ['【这次请求的提示词，共 ' + list.length + ' 条】'];
+    list.forEach((m, i) => {
+      const content = typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? '');
+      parts.push(`\n===== ${i + 1}. ${m?.role || '?'} =====\n${content}`);
+    });
+    return parts.join('\n').slice(0, 20000);
   }
 
   /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
@@ -650,6 +722,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
+      if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       if (voicing && wantExtras) {
         // 只在这一次配音请求上补「音效 / 配乐」两段规则
@@ -729,14 +802,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const wantSounds = OPTIONS.voiceExtras?.sounds !== false && s.sounds?.enabled === true && !/<(?:sfx|ambience)\b/i.test(body);
     const wantBgm = OPTIONS.voiceExtras?.bgm !== false && s.music?.bgm && s.music.bgm !== 'off' && !/<bgm\b/i.test(body);
     if (!wantSounds && !wantBgm) return '';
-    const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。这两节都没有就各写一个「无」。'];
+    const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。哪一节没有内容就**整节不写**，不要写「无」或占位词。'];
     if (wantSounds) out.push('', '【音效】',
       '一行一句：先写这句声音所在处的那句正文原话（一字不差、不加引号），紧接着写标签。',
       '· 换场景/环境：<ambience>名字</ambience>（一直循环到下一个；要停写 <ambience>停</ambience>）',
       '· 一句话里发出的声音：<sfx>名字</sfx>，要分轻重就写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>',
       names?.length ? '· 名字只能从这份名单里挑，挑不到就不写：' + names.slice(0, 140).join('、')
         : '· 名字用简短中文，比如 雨夜、敲门、脚步、翻书、心跳');
-    if (wantBgm) out.push('', '【配乐】', '另起一行只写一个标签：<bgm>歌名 - 歌手</bgm>，歌名和歌手按原文写；场景和情绪没变就写「无」。');
+    if (wantBgm) out.push('', '【配乐】', '另起一行只写一个标签：<bgm>歌名 - 歌手</bgm>，歌名和歌手按原文写。场景和情绪没变、或者不确定歌名，就整节不写。');
     return out.join('\n');
   }
 
@@ -827,6 +900,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { return headers; }
   }
 
+  /** 占位词（模型写「无」的时候不要当成标签） */
+  const PLACEHOLDER = /^(?:无|没有|none|null|n\/a|—+|－+|-+|\/|空)$/i;
+  const cleanTagText = t => {
+    const inner = String(t || '').replace(/^<\w+[^>]*>|<\/\w+>$/g, '').split('|')[0].trim();
+    return PLACEHOLDER.test(inner);
+  };
+
   /** 从模型返回里挑出配音行和音效 / 配乐标签 */
   function readExtras(answer) {
     const rows = [], sounds = [];
@@ -834,15 +914,22 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const text = String(answer ?? '');
     for (const line of text.split(/\r?\n/)) {
       const m = /^\s*(?:[-*•·]|\d+[.、)）])?\s*(.+?)\s*(?:⇒|=>|→|➡)\s*(.+?)\s*$/.exec(line);
-      if (m) { rows.push({said: m[1].replace(/^[“"「『‘'\s]+|[”"」』’'\s]+$/g, '').trim(), voiced: m[2].trim()}); continue; }
+      if (m) {
+        const said = m[1].replace(/^[“"「『‘'\s]+|[”"」』’'\s]+$/g, '').trim();
+        rows.push({said, voiced: m[2].trim()});
+        // 有的模型会把音效跟配音写在同一行（原句 ⇒ 格式 <sfx>…</sfx>），也要收
+        for (const t of line.matchAll(SND_TAG)) if (!cleanTagText(t[0])) sounds.push({said, n: normText(said), tag: t[0]});
+        continue;
+      }
       const tags = [...line.matchAll(SND_TAG)];
       if (!tags.length) continue;
       for (const t of tags) {
-        const said = normText(line.slice(0, t.index).replace(/^(?:原句|原话|台词)\s*[:：]\s*/, ''));
-        if (said) sounds.push({said, tag: t[0]});
+        if (cleanTagText(t[0])) continue;
+        const said = line.slice(0, t.index).replace(/^(?:原句|原话|台词)\s*[:：]\s*/, '').trim();
+        if (said) sounds.push({said, n: normText(said), tag: t[0]});
       }
     }
-    const found = [...text.matchAll(BGM_TAG)];
+    const found = [...text.matchAll(BGM_TAG)].filter(t => t[1] && !PLACEHOLDER.test(t[1].trim()));
     if (found.length) bgm = found[found.length - 1][0];
     return {rows, sounds, bgm};
   }
@@ -885,12 +972,31 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const c = liveCtx(), m = c?.chat?.[job.floor];
       if (!m) return;
       let text = String(m.mes ?? ''), cursor = 0, added = 0;
-      for (const {said, tag} of job.sounds) {
+      // 原句和配音行的对应：精确 → 去标点 → 互相包含（至少 6 个字）
+      const rowFor = said => {
+        const n = normText(said);
+        return job.rows.find(r => r.said === said)
+          || job.rows.find(r => normText(r.said) === n)
+          || job.rows.find(r => {
+            const rn = normText(r.said);
+            return n.length >= 6 && rn.length >= 6 && (rn.includes(n) || n.includes(rn));
+          })
+          || null;
+      };
+      for (const {said, n, tag} of job.sounds) {
         if (text.includes(tag)) continue;
-        const row = job.rows.find(r => r.said === said) || job.rows.find(r => normText(r.said) === said);
+        const row = rowFor(n || normText(said));
         let at = -1;
         if (row) { at = text.indexOf(row.voiced, cursor); if (at < 0) at = text.indexOf(row.voiced); }
-        if (at >= 0) { at += row.voiced.length; cursor = at; } else { at = text.length; }
+        if (at >= 0) { at += row.voiced.length; cursor = at; }
+        // 对不上配音行：直接在正文里找到那句原话，插在它后面
+        else if (said || n) {
+          const probe = said || n;
+          let hit = text.indexOf(probe, cursor);
+          if (hit < 0) hit = text.indexOf(probe);
+          at = hit >= 0 ? hit + probe.length : text.length;
+          if (hit >= 0) cursor = at;
+        } else at = text.length;
         text = text.slice(0, at) + tag + text.slice(at);
         added++;
       }
@@ -1177,8 +1283,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
   const colorLum = c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
-  function applyPanelColors() {
-    if (!panelBox) return;
+  function applyPanelColors(target = panelBox) {
+    const box = target;
+    if (!box) return;
     let tint = null, body = null;
     try {
       const probe = doc.createElement('div');
