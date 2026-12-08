@@ -1,4 +1,4 @@
-# ST-iPhonie 补丁 · stiphonie-patch
+﻿# ST-iPhonie 补丁 · stiphonie-patch
 
 给「小手机」（[ST-iPhonie](https://github.com/hey8v0/ST-iPhonie)）打的几处覆盖式修正，用**酒馆助手（JS-Slash-Runner）脚本**的形式加载，不改插件本体、不会随插件更新失效。
 
