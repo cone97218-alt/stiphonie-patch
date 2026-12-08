@@ -1,1 +1,1 @@
-{"version":"1.18.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增「渲染探针」：在消息格式化的每个阶段（BEFORE_REGEX / AFTER_REGEX / AFTER_MARKDOWN）和渲染后的 DOM 上各记一笔，用来定位标签是在哪一步变成纯文本的","其他 →「渲染探针」把结果贴到页面底部（带复制），不用看控制台"]}
+{"version":"1.18.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["渲染探针：没抓到阶段记录的楼层会先强制重画一次再记录（重画期间不触发修复，才能看到坏样子）","报告里多两行：这层正常按钮的个数、坏文字所在的容器（例如 DIV.mes_text > P > CODE）"]}

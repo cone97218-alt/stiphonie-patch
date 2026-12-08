@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.18.0';
+  const VERSION = '1.18.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -464,24 +464,58 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     }
   }
 
+  /** 一个节点在 DOM 里的位置（只看最近 4 层） */
+  function whereNode(node) {
+    const parts = [];
+    let el = node && (node.nodeType === 1 ? node : node.parentElement);
+    for (let i = 0; el && i < 4; i++, el = el.parentElement) {
+      const cls = String(el.className || '').trim().split(/\s+/)[0];
+      parts.unshift(el.tagName.toLowerCase() + (cls ? '.' + cls : ''));
+    }
+    return parts.join(' > ') || '?';
+  }
+
   /** 渲染探针报告：最近几层楼在各个阶段的样子 */
   function probeStagesReport() {
     const lines = [];
     const floors = [...doc.querySelectorAll('#chat .mes[mesid]')].slice(-12);
     for (const mes of floors) {
       const id = Number(mes.getAttribute('mesid'));
-      const rec = stageLog.get(id);
+      let rec = stageLog.get(id);
       const box = mes.querySelector('.mes_text');
-      const text = String(box?.textContent || '');
+      let text = String(box?.textContent || '');
+      let bare = BARE_TAG.test(text);
+      if (!rec && bare) {
+        // 加载前就渲染好的楼层：强制重画一次，让探针抓到过程（重画期间先不修）
+        try {
+          const m = liveCtx()?.chat?.[id];
+          if (m) { repairHold = true; liveCtx().updateMessageBlock(id, m); }
+        } catch { /* 忽略 */ }
+        finally { repairHold = false; }
+        rec = stageLog.get(id);
+        text = String(box?.textContent || '');
+        bare = BARE_TAG.test(text);
+      }
       const domSpan = box ? SPAN_OK.test(box.innerHTML) : false;
-      const bare = BARE_TAG.test(text);
+      const chips = box ? box.querySelectorAll('[data-sttts-line],[data-sttts-sound],[data-sttts-bgm],[data-sttts-pic]').length : 0;
       if (!rec && !bare) continue;
       const rows = [];
       for (const [stage, v] of Object.entries(rec || {})) {
         rows.push('  ' + stage + ' 长度=' + v.len + ' 有标签=' + (v.span ? '是' : '否') + ' 已变纯文本=' + (v.bare ? '是' : '否'));
       }
       const at = text.search(BARE_TAG);
+      let where = '';
+      if (bare) {
+        try {
+          const walker = doc.createTreeWalker(box, 4);
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            if (BARE_TAG.test(String(n.nodeValue || ''))) { where = whereNode(n); break; }
+          }
+        } catch { /* 忽略 */ }
+      }
       lines.push('第 ' + id + ' 楼：' + (bare ? 'DOM 里已经是纯文本' : 'DOM 正常')
+        + '（正常按钮 ' + chips + ' 个）'
+        + (where ? '\n  坏文字所在容器：' + where : '')
         + (rows.length ? '\n' + rows.join('\n') : '\n  （没有阶段记录：这层可能是缓存重画的）')
         + (domSpan ? '\n  DOM 里还有 sttts 标签' : '')
         + (bare && at >= 0 ? '\n  片段：…' + text.slice(Math.max(0, at - 40), at + 200) + '…' : ''));
@@ -658,8 +692,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * ------------------------------------------------------------------ */
   let repairCount = 0;
   let repairForce = false;        // 点「立即修复一遍」时不管开关都修
+  let repairHold = false;         // 探针重画期间先别修，不然看不到坏的样子
 
   function repairLeaked(mes) {
+    if (repairHold) return false;
     if (OPTIONS.repairTags === false && !repairForce) return false;
     if (!mes) return false;
     const box = mes.querySelector('.mes_text');
