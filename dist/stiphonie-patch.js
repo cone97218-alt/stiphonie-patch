@@ -47,12 +47,15 @@
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回打到控制台
     // （只在请求里带 ⇒ 的配音请求上生效，别的时候完全不碰）
     captureVoice: false,
+    // 「回复后单独配音」时，让 *…* 包住的心声也能拿到标签
+    // （插件那条规则里写死了“心理描写和没说出口的话都不要”，这里在请求发出前把那半句改掉）
+    voice: { includeInner: true },
     debug: false,
   };
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.2.4';
+  const VERSION = '1.2.5';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -587,21 +590,51 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return cut ? cut[0] : text.slice(0, 1500);
   }
 
+  /* 插件的单独配音规则里写死了这句：“旁白、动作、心理描写和没说出口的话都不要。”
+     于是带星号的心声永远拿不到标签。这里在请求发出去之前把这一句换成允许心声的版本。
+     只动这一个分句，别的一个字不碰；插件哪天改了措辞就自动跳过（控制台会提示）。 */
+  const SKIP_CLAUSE = '；旁白、动作、心理描写和没说出口的话都不要。';
+  const ALLOW_CLAUSE = '，以及正文里被 *…* 或 **…** 包住的心声（情绪字段开头写「心声·」）；旁白、动作和其他没说出口的话都不要。';
+
+  function patchVoicePrompt(body) {
+    if (!OPTIONS.voice?.includeInner) return body;
+    const text = String(body);
+    if (!text.includes(SKIP_CLAUSE)) return body;
+    return text.replace(SKIP_CLAUSE, ALLOW_CLAUSE);
+  }
+
+  /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
+  const isVoicing = (url, body) => !!body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒');
+
   function captureVoice() {
-    if (!OPTIONS.captureVoice) return;
     const w = top;
+    const wantPatch = OPTIONS.voice?.includeInner;
+    if (!OPTIONS.captureVoice && !wantPatch) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     const original = w.fetch;
     const wrapped = async function (input, init) {
-      const response = await original.call(this, input, init);
+      const url = String(typeof input === 'string' ? input : input?.url || '');
+      let payload = init, voicing = false;
       try {
-        const url = String(typeof input === 'string' ? input : input?.url || '');
-        const body = init?.body;
-        if (body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒')) {
+        if (isVoicing(url, init?.body)) {
+          voicing = true;
+          const body = String(init.body);
+          const next = patchVoicePrompt(body);
+          if (next !== body) {
+            payload = { ...init, body: next };
+            log('配音提示词已改：心声也会被要求输出');
+          } else if (!body.includes(ALLOW_CLAUSE)) {
+            log('配音提示词里没找到那句“心理描写…不要”，插件可能改写了，未修改');
+          }
+        }
+      } catch { /* 忽略 */ }
+      const response = await original.call(this, input, payload);
+      try {
+        if (voicing && OPTIONS.captureVoice) {
           response.clone().text().then(text => {
             const answer = readAnswer(text);
             if (!answer.trim()) return;
-            const story = formatBody(body);
+            const story = formatBody(payload?.body ?? init?.body);
             const report = '【发给模型的这段正文】\n' + story + '\n\n【模型返回】\n' + answer;
             w.__stipnLastVoice = report;
             console.info(TAG + '\n' + report);
