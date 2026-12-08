@@ -91,23 +91,29 @@ debug:     false
 - `<sfx>敲门|轻</sfx>` / `<ambience>雨夜</ambience>`：插在**对应那句台词**后面（模型是照原句定位的）；
 - `<bgm>歌名 - 歌手</bgm>`：放在正文**最前面**；
 - 只在这两个开关开着时才补：设置 → 音效 →「正文音效」、设置 → 音乐（不关）。
+- **这层正文里已经有 `<sfx>/<ambience>/<bgm>` 就不补**（内联模式已经写过了），不会写两遍。
 - 音效名字会带上自带音效包的名字名单，减少模型瞎编。
 
 觉得多一次“写回”不放心，`voiceExtras.enabled: false` 就完全回到原样（连 fetch 都不包）。
 
 ## ⑦ 默认音源：GD音乐台
 
-插件本身不带音源。补丁发现 设置 → 音乐 里没有 `gd-music` 这条时，会加一条：
+插件本身不带音源。补丁发现 设置 → 音乐 里缺这几条时，会自动加上（**刷新一次页面**才出现在列表里）：
 
-| 字段 | 地址 |
-|---|---|
-| 搜索 | `https://music-api.gdstudio.xyz/api.php?types=search&source=netease&name={{query}}&count=30&pages=1` |
-| 取歌 | `https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={{id}}&br=320` |
-| 歌词 | `https://music-api.gdstudio.xyz/api.php?types=lyric&source=netease&id={{id}}` |
+| 音源 | 平台 | 搜索 | 取歌 |
+|---|---|---|---|
+| GD音乐台 | 网易云 `netease` | `types=search&source=netease&name={{query}}&count=30&pages=1` | `types=url&source=netease&id={{id}}&br=320` |
+| GD音乐台 · JOOX | `joox` | 同上，`source=joox` | 同上，`source=joox` |
 
-- **刷新一次页面**才会出现在音源列表里（插件启动时读设置）。
+歌词都是 `types=lyric&source=<平台>&id={{id}}`。地址前缀统一是 `https://music-api.gdstudio.xyz/api.php?`。
+
+**实测能用的只有这两个平台**：`tencent/qq`、`kuwo`、`kugou`、`migu`、`tidal`、`spotify`、`youtube`、`qobuz`、`deezer` 目前一律返回 400。
+**接口一共只有这几种**：`search`（只搜单曲）、`url`、`pic`、`lyric`、`playlist`（按 id 取整个歌单）、`autosource`、`userlist`。
+没有 `album`、`artist`（返回 400），也没有“按名字搜歌单”（`playlist&name=` 返回空数组），
+所以插件里「搜专辑 / 搜歌手 / 搜歌单」那几栏配不了——填了 `playlistSearch` 也只会搜出空列表。
+
 - 只加一次：删掉以后不会自己长回来；要再加执行 `__stiphoniePatch.addGdSource()`。
-- 想换平台（`source=` 后面可填 netease / tencent / kuwo / kugou / migu / joox 等）直接在那个地址里改。
+- 想换平台，把地址里的 `source=netease` 改成 `joox` 即可。
 - 该接口是第三方公开服务（[GD音乐台](https://music.gdstudio.xyz)），按它自己的声明**仅供个人学习试听，禁止下载/传播/商用**，用它即表示同意。
 
 ## 插件是怎么认出「这是一句台词」的

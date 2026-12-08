@@ -1,12 +1,11 @@
 {
-  "version": "1.6.0",
+  "version": "1.6.1",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
-    "新增：手动配音（回复后单独配音 / 整楼生成语音）时，把「正文音效」「背景音乐」的规则一起补进那一次请求",
-    "新增：模型答的 <sfx>/<ambience>/<bgm> 会在插件写完台词后自动插进正文（音效跟在对应台词后面，配乐放开头）",
-    "新增：设置 → 音乐 里没有音源时，自动加一条「GD音乐台」（music-api.gdstudio.xyz，网易云）",
-    "开关：OPTIONS.voiceExtras.enabled/.sounds/.bgm、OPTIONS.defaultSource.enabled"
+    "修正：这层正文已经有 <sfx>/<ambience>/<bgm> 时不再补规则，避免内联模式写过的标签再写一遍",
+    "音源扩展到两条：GD音乐台（网易云）+ GD音乐台 · JOOX（实测只有这两个平台可用，其余接口 400）",
+    "说明：GD 只有 search / url / lyric / pic / playlist(按 id)，没有专辑、歌手接口，也没有按名字搜歌单"
   ]
 }

@@ -76,7 +76,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.6.0';
+  const VERSION = '1.6.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -944,8 +944,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function extrasRules(names) {
     if (!extrasOn()) return '';
     const s = ttsSettings() || {};
-    const wantSounds = OPTIONS.voiceExtras?.sounds !== false && s.sounds?.enabled === true;
-    const wantBgm = OPTIONS.voiceExtras?.bgm !== false && s.music?.bgm && s.music.bgm !== 'off';
+    // 这层楼正文里已经有标签了（内联模式写过了）就不再补，免得写两遍
+    const body = String(liveCtx()?.chat?.[voiceFloor()]?.mes ?? '');
+    const wantSounds = OPTIONS.voiceExtras?.sounds !== false && s.sounds?.enabled === true && !/<(?:sfx|ambience)\b/i.test(body);
+    const wantBgm = OPTIONS.voiceExtras?.bgm !== false && s.music?.bgm && s.music.bgm !== 'off' && !/<bgm\b/i.test(body);
     if (!wantSounds && !wantBgm) return '';
     const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。这两节都没有就各写一个「无」。'];
     if (wantSounds) out.push('', '【音效】',
@@ -1063,41 +1065,48 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   /* ------------------------------------------------------------------ *
    * ⑧ 默认音源：GD音乐台
-   *    插件不带任何音源，设置 → 音乐里要自己填两个地址。这里在没有这条音源时
-   *    帮你加一条（搜歌 / 取歌 / 歌词都指向 music-api.gdstudio.xyz）。
+   *    插件不带任何音源，设置 → 音乐里要自己填地址。这里在缺这条音源时帮你加。
+   *    实测 music-api.gdstudio.xyz 现在只有两个平台能用：网易云（netease）、
+   *    JOOX（joox）；QQ/酷我/酷狗/咪咕/Tidal/Spotify 等返回 400。
+   *    它的接口只有 search / url / lyric / pic / playlist(按 id)，没有 album、
+   *    artist，也没有“按名字搜歌单”，所以插件的歌单搜索配不了。
    *    只加一次：删掉以后不会自己长回来；要再加执行 __stiphoniePatch.addGdSource()
    * ------------------------------------------------------------------ */
-  const GD_SOURCE = {
-    id: 'gd-music',
-    name: 'GD音乐台',
-    enabled: true,
-    search: 'https://music-api.gdstudio.xyz/api.php?types=search&source=netease&name={{query}}&count=30&pages=1',
-    url: 'https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={{id}}&br=320',
-    lyric: 'https://music-api.gdstudio.xyz/api.php?types=lyric&source=netease&id={{id}}',
-    listPath: '',
-    idPath: 'id',
-    titlePath: 'name',
-    artistPath: 'artist',
-    urlPath: 'url',
-    lyricPath: 'lyric',
-  };
+  const GD_BASE = 'https://music-api.gdstudio.xyz/api.php?';
+  const gdSource = (id, name, platform) => ({
+    id, name, enabled: true,
+    search: `${GD_BASE}types=search&source=${platform}&name={{query}}&count=30&pages=1`,
+    url: `${GD_BASE}types=url&source=${platform}&id={{id}}&br=320`,
+    lyric: `${GD_BASE}types=lyric&source=${platform}&id={{id}}`,
+    listPath: '', idPath: 'id', titlePath: 'name', artistPath: 'artist',
+    urlPath: 'url', lyricPath: 'lyric',
+  });
+  const GD_SOURCES = [
+    gdSource('gd-music', 'GD音乐台', 'netease'),           // 网易云曲库
+    gdSource('gd-joox', 'GD音乐台 · JOOX', 'joox'),        // 港台/东南亚曲库
+  ];
 
   function seedMusicSource() {
     if (OPTIONS.defaultSource?.enabled === false) return false;
+    let added = 0;
     try {
       const music = ttsSettings()?.music;
       if (!music || !Array.isArray(music.sources)) return false;
-      if (music.sources.some(x => x?.id === GD_SOURCE.id)) return false;
-      try { if (top.localStorage.getItem('stipn.gdSource') === '1') return false; } catch { /* 无痕模式 */ }
-      music.sources.push({...GD_SOURCE});
-      try { top.localStorage.setItem('stipn.gdSource', '1'); } catch { /* 忽略 */ }
+      for (const src of GD_SOURCES) {
+        if (music.sources.some(x => x?.id === src.id)) continue;
+        try { if (top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
+        music.sources.push({...src});
+        try { top.localStorage.setItem('stipn.gdSource.' + src.id, '1'); } catch { /* 忽略 */ }
+        added++;
+      }
+      if (!added) return false;
       Promise.resolve(liveCtx()?.saveSettingsDebounced?.()).catch(() => { /* 存不上就下次 */ });
-      setTimeout(() => { try { top.toastr?.info?.('已加入默认音源「GD音乐台」（设置 → 音乐，刷新一次可见）', '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
+      setTimeout(() => { try { top.toastr?.info?.(`已加入 ${added} 条默认音源（GD音乐台，设置 → 音乐，刷新一次可见）`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
       return true;
     } catch { return false; }
   }
   const addGdSource = () => {
-    try { top.localStorage.removeItem('stipn.gdSource'); } catch { /* 忽略 */ }
+    for (const src of GD_SOURCES) { try { top.localStorage.removeItem('stipn.gdSource.' + src.id); } catch { /* 忽略 */ } }
     return seedMusicSource();
   };
 
