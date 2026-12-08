@@ -9,9 +9,163 @@
   /* @pure-begin 纯函数集中区：只吃字符串和普通对象，不碰 DOM/定时器/网络。测试脚本会把这一段整段抠出来在 Node 里跑 */
   const SND_TAG = /<(sfx|ambience)\b[^>]*>([^<>]{0,300}?)<\/\1\s*>/gi;
   const BGM_TAG = /<bgm\b[^>]*>([^<>]{1,200}?)<\/bgm\s*>/gi;
-  let packNames = null, extrasJob = null;
 
   const normText = v => String(v ?? '').replace(/[“”「」『』"'\s]/g, '').replace(/[。！？!?…~～，,、.]+$/g, '');
+
+  const PLACEHOLDER = /^(?:无|没有|none|null|n\/a|—+|－+|-+|\/|空)$/i;
+  const cleanTagText = t => {
+    const inner = String(t || '').replace(/^<\w+[^>]*>|<\/\w+>$/g, '').split('|')[0].trim();
+    return PLACEHOLDER.test(inner);
+  };
+
+  /** 从模型返回里挑出配音行和音效 / 配乐标签 */
+  function readExtras(answer) {
+    const rows = [], sounds = [];
+    let bgm = '';
+    const text = String(answer ?? '');
+    const NO_TAG = new RegExp(SND_TAG.source, 'gi');
+    let anchor = null;   // 上一句：{said, n, row}；单独一行的标签挂到它上面
+    const push = (tag, said, row) => {
+      if (cleanTagText(tag)) return;
+      sounds.push({said: said || '', n: normText(said || ''), tag, row: row || null});
+    };
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*(?:[-*•·]|\d+[.、)）])?\s*(.+?)\s*(?:⇒|=>|→|➡)\s*(.+?)\s*$/.exec(line);
+      if (m) {
+        const said = m[1].replace(/^[“"「『‘'\s]+|[”"」』’'\s]+$/g, '').trim();
+        const right = m[2].trim();
+        // 右边有台词标签的才是配音行（插件的 voicedRows 也是这么判的）
+        if (/<\/?(?:i-tts|tts)\b/i.test(right)) {
+          // 配音行后面可能也跟了音效标签，写正文时要去掉（插件会自己把这一行整体换进正文）
+          const voiced = right.replace(NO_TAG, '').trim();
+          const row = {said, voiced};
+          rows.push(row);
+          for (const t of line.matchAll(SND_TAG)) push(t[0], said, row);
+          anchor = {said, n: normText(said), row};
+        } else {
+          // 声音行：`原话 ⇒ <sfx>名字</sfx>`，原话是正文里那一句，补丁照着它回正文找位置
+          for (const t of right.matchAll(SND_TAG)) push(t[0], said, null);
+          anchor = {said, n: normText(said), row: null};
+        }
+        continue;
+      }
+      const tags = [...line.matchAll(SND_TAG)];
+      if (!tags.length) {
+        const plain = line.replace(/^\s*(?:[-*•·]|\d+[.、)）])?\s*/, '').trim();
+        // 「【音效】」「配乐：」这种小节标题不是句子，不能当锚点
+        if (plain && !/^【[^】]*】$/.test(plain) && !/[:：]$/.test(plain)) anchor = {said: plain, n: normText(plain), row: null};
+        continue;
+      }
+      // 标签前面还有字（「他推开门。<sfx>开门</sfx>」）：就挂这句
+      // 标签自己占一行：挂到上面那句（上面是台词行就用它的原句）
+      const before = line.slice(0, tags[0].index).replace(/^(?:原句|原话|台词)\s*[:：]\s*/, '').trim();
+      const host = before ? {said: before, n: normText(before), row: null} : anchor;
+      for (const t of tags) push(t[0], host?.said || '', host?.row || null);
+      if (before) anchor = host;
+    }
+    const found = [...text.matchAll(BGM_TAG)].filter(t => t[1] && !PLACEHOLDER.test(t[1].trim()));
+    if (found.length) bgm = found[found.length - 1][0];
+    return {rows, sounds, bgm};
+  }
+
+  /** 这次配音是哪一层楼：点过哪个菜单就是哪层，自动配音取最新一条角色回复 */
+  /**
+   * 这次配音是哪一层楼。
+   * 只认**角色的回复楼层**：点过的那个（lastMesid）如果是 user 楼层就不算——
+   * 「转述」玩法里 AI 会把 user 那段话原样复述一遍，两边文字一样，认错楼层就会把标签写进 user 消息里。
+   */
+
+  function planExtras(text, job) {
+    let out = String(text ?? ''), cursor = 0, added = 0, skipped = 0;
+    const rows = job?.rows || [], sounds = job?.sounds || [];
+    // 原句和配音行的对应：精确 → 去标点 → 互相包含（至少 6 个字）
+    const rowFor = said => {
+      const n = normText(said);
+      return rows.find(r => r.said === said)
+        || rows.find(r => normText(r.said) === n)
+        || rows.find(r => {
+          const rn = normText(r.said);
+          return n.length >= 6 && rn.length >= 6 && (rn.includes(n) || n.includes(rn));
+        })
+        || null;
+    };
+    for (const {said, n, tag, row: host} of sounds) {
+      if (out.includes(tag)) { skipped++; continue; }
+      // 标签自己占一行时，解析阶段已经把它挂到上面那句/那条台词上了
+      const row = host || rowFor(n || normText(said));
+      let at = -1;
+      if (row) { at = out.indexOf(row.voiced, cursor); if (at < 0) at = out.indexOf(row.voiced); }
+      if (at >= 0) { at += row.voiced.length; cursor = at; }
+      // 对不上配音行：直接在正文里找到那句原话，插在它后面
+      else if (said || n) {
+        const probe = said || n;
+        let hit = out.indexOf(probe, cursor);
+        if (hit < 0) hit = out.indexOf(probe);
+        at = hit >= 0 ? hit + probe.length : out.length;
+        // 原话正好是引号里那一句时，别把标签塞进引号里；也跳过紧跟的句末标点
+        if (hit >= 0) while (/[”」』"’。！？!?…~～]/.test(out[at] || '')) at++;
+        if (hit >= 0) cursor = at;
+      } else at = out.length;
+      out = out.slice(0, at) + tag + out.slice(at);
+      added++;
+    }
+    // 配乐一律提到最前面：模型把它写在中间、结尾还是根本没写位置，这里统一搬到开头
+    if (job?.bgm) {
+      const bgmRe = new RegExp(BGM_TAG.source, 'gi');
+      const stripped = out.replace(bgmRe, '').replace(/^[ \t]+|[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+      const want = job.bgm + (stripped ? '\n' + stripped : '');
+      if (want !== out) { out = want; added++; }
+    }
+    return {text: out, added, skipped};
+  }
+  const SOUND_RULE_TEXT = [
+    '【音效】这次只输出「原话 ⇒ 内容」这样的行，不要重写正文。插件按你抄的原话把标签放回正文，标签本身不显示：',
+    '· 跟着某句台词发生的声音：直接接在那一行台词后面，例：「门开了」 ⇒ “门开了”<tts>…</tts><sfx>开门</sfx>',
+    '· 旁白里的声音：另起一行，原话照抄正文里那一句（一字不差，不要改写、不要缩到认不出来），例：他推开门，湿冷的风灌了进来。 ⇒ <sfx>开门</sfx>',
+    '· 氛围音：同样用「原话 ⇒ <ambience>名字</ambience>」写在场景开始的那一句上，会一直循环到下一个氛围音；场景安静下来写 <ambience>停</ambience>。场景没变就不要再写。',
+    '· 力度明显时写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>；一条回复一般 0～4 个，一句一行，不要写进台词标签里面。',
+    '· 名字从下面的列表里选：',
+    '  氛围音：{{氛围音}}',
+    '  音效：{{音效}}',
+  ].join('\n');
+  const BGM_RULE_TEXT = [
+    '在正文最开头单独一行写 <bgm>歌名 - 歌手</bgm>，歌名和歌手写原文（方便搜到）。场景和情绪没变时不写，继续放上一首。',
+  ].join('\n');
+  /** 面板「音效规则」编辑框里显示/恢复的那一份（占位符保留原样） */
+  const defaultSoundRule = () => SOUND_RULE_TEXT;
+
+  /** 把 {{氛围音}} / {{音效}} 换成音效库里真实的名字（一个名字都没有时，连标题行一起删掉） */
+  function fillSoundRule(names) {
+    const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
+    return SOUND_RULE_TEXT.split('\n').map(line => {
+      if (line.includes('{{氛围音}}')) return amb ? line.replace('{{氛围音}}', amb) : '';
+      if (line.includes('{{音效}}')) return sfx ? line.replace('{{音效}}', sfx) : '';
+      if (line.includes('{{名单}}')) {
+        const all = [...(names?.ambience || []), ...(names?.sfx || [])].join('、');
+        if (!all) return '';
+        return line.replace('{{名单}}', all);
+      }
+      if (line.includes('名字从下面的列表里选') && !amb && !sfx) return '';
+      return line;
+    }).filter(line => line !== '').join('\n');
+  }
+  const fillRule = (custom, fallback) => String(custom ?? '').trim() || fallback;
+
+  /** 面板里改过就用面板那份（同样支持 {{氛围音}} / {{音效}} / {{名单}}），没改过用补丁内置的 */
+  function patchSoundRule(names) {
+    const custom = String(OPTIONS.voiceExtras?.soundRule || '').trim();
+    if (!custom) return fillSoundRule(names);
+    const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
+    return custom
+      .replaceAll('{{氛围音}}', amb)
+      .replaceAll('{{音效}}', sfx)
+      .replaceAll('{{名单}}', [...(names?.ambience || []), ...(names?.sfx || [])].join('、'))
+      .trim();
+  }
+
+  /* @pure-end */
+
+  let packNames = null;              // 音效名单缓存（拿到就不再取）
 
   /**
    * 音效名字：自带包 sounds/pack.json + 自己加的音效（插件存在浏览器 IndexedDB 里）。
@@ -110,50 +264,6 @@
    * 所以不能说“贴在正文那句话后面”——它得先把那句原文**照抄一遍**当锚点，
    * 补丁再拿这句原文回正文里找位置插入（commitExtras 就是这么干的）。
    */
-  const SOUND_RULE_TEXT = [
-    '【音效】这次只输出「原话 ⇒ 内容」这样的行，不要重写正文。插件按你抄的原话把标签放回正文，标签本身不显示：',
-    '· 跟着某句台词发生的声音：直接接在那一行台词后面，例：「门开了」 ⇒ “门开了”<tts>…</tts><sfx>开门</sfx>',
-    '· 旁白里的声音：另起一行，原话照抄正文里那一句（一字不差，不要改写、不要缩到认不出来），例：他推开门，湿冷的风灌了进来。 ⇒ <sfx>开门</sfx>',
-    '· 氛围音：同样用「原话 ⇒ <ambience>名字</ambience>」写在场景开始的那一句上，会一直循环到下一个氛围音；场景安静下来写 <ambience>停</ambience>。场景没变就不要再写。',
-    '· 力度明显时写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>；一条回复一般 0～4 个，一句一行，不要写进台词标签里面。',
-    '· 名字从下面的列表里选：',
-    '  氛围音：{{氛围音}}',
-    '  音效：{{音效}}',
-  ].join('\n');
-  const BGM_RULE_TEXT = [
-    '在正文最开头单独一行写 <bgm>歌名 - 歌手</bgm>，歌名和歌手写原文（方便搜到）。场景和情绪没变时不写，继续放上一首。',
-  ].join('\n');
-  /** 面板「音效规则」编辑框里显示/恢复的那一份（占位符保留原样） */
-  const defaultSoundRule = () => SOUND_RULE_TEXT;
-
-  /** 把 {{氛围音}} / {{音效}} 换成音效库里真实的名字（一个名字都没有时，连标题行一起删掉） */
-  function fillSoundRule(names) {
-    const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
-    return SOUND_RULE_TEXT.split('\n').map(line => {
-      if (line.includes('{{氛围音}}')) return amb ? line.replace('{{氛围音}}', amb) : '';
-      if (line.includes('{{音效}}')) return sfx ? line.replace('{{音效}}', sfx) : '';
-      if (line.includes('{{名单}}')) {
-        const all = [...(names?.ambience || []), ...(names?.sfx || [])].join('、');
-        if (!all) return '';
-        return line.replace('{{名单}}', all);
-      }
-      if (line.includes('名字从下面的列表里选') && !amb && !sfx) return '';
-      return line;
-    }).filter(line => line !== '').join('\n');
-  }
-  const fillRule = (custom, fallback) => String(custom ?? '').trim() || fallback;
-
-  /** 面板里改过就用面板那份（同样支持 {{氛围音}} / {{音效}} / {{名单}}），没改过用补丁内置的 */
-  function patchSoundRule(names) {
-    const custom = String(OPTIONS.voiceExtras?.soundRule || '').trim();
-    if (!custom) return fillSoundRule(names);
-    const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
-    return custom
-      .replaceAll('{{氛围音}}', amb)
-      .replaceAll('{{音效}}', sfx)
-      .replaceAll('{{名单}}', [...(names?.ambience || []), ...(names?.sfx || [])].join('、'))
-      .trim();
-  }
   function pluginBgmRule(s) {
     try {
       const user = String(liveCtx()?.name1 || '我');

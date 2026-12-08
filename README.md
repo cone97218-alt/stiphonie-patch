@@ -250,8 +250,9 @@ src/
   25-menu.js      ④-2 菜单屏蔽
   30-hidden.js    ④-3 隐藏楼层
   40-capture.js   ⑤ 抓配音请求
-  50-extras.js    ⑦ 配音补音效（含 @pure 纯函数区）
-  55-strip.js     ⑦-0 正文请求剪规则
+  50-extras.js    ⑦ 音效规则 + 解析（含 @pure 纯函数区：正则、readExtras、planExtras、规则文案）
+  52-writeback.js ⑦-2 音效写回（认楼层 → 等台词落盘 → 提交）
+  55-strip.js     ⑦-0 正文请求里剪掉规则
   60-sources.js   ⑧ 默认音源
   70-panel.js     ⑨ 控制面板
   80-public.js    ⑥ 公开接口
