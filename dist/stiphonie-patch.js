@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.20.1';
+  const VERSION = '1.20.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -88,6 +88,22 @@
   /** 每次都现取：酒馆切换聊天时会换掉 chat 数组，缓存的那个会过期 */
   const liveCtx = () => { try { return top.SillyTavern?.getContext?.() || null; } catch { return null; } };
   const log = (...a) => { if (OPTIONS.debug) console.info(TAG, ...a); };
+
+  /**
+   * 出错时别静默：控制台一定留一条，页面底部（抓包框开着时）也写一行。
+   * 关键路径（写回正文、保存聊天）还会弹一次提示，同一条 30 秒内只弹一次，不刷屏。
+   */
+  const lastWarn = new Map();
+  function warn(where, error, {toast = false} = {}) {
+    const msg = error?.message || String(error || '未知错误');
+    try { console.warn(TAG, where, error); } catch { /* 忽略 */ }
+    try { extrasTrace.push(`${where}失败：${msg}`); appendCatchTrace(); } catch { /* 早期还没有 extrasTrace */ }
+    if (!toast) return;
+    const now = Date.now();
+    if ((lastWarn.get(where) || 0) > now - 30000) return;
+    lastWarn.set(where, now);
+    try { top.toastr?.warning?.(`${where}：${msg}`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ }
+  }
 
   const num = x => +Number(x).toFixed(2);
   const px = x => num(x * OPTIONS.waves.scale) + 'px';
@@ -826,7 +842,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
               try { top.toastr?.info?.('配音请求已贴在页面底部，点「只看重点」直接看补丁加的规则', '小手机·补丁'); } catch { /* 忽略 */ }
             }
             maybeExtras(answer);
-          }).catch(() => { /* 读不到就算了 */ });
+          }).catch(e => warn('读取配音返回', e, {toast: true}));
         }
       } catch { /* 忽略 */ }
       return response;
@@ -843,6 +859,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    *         ② 读回模型答的标签，等插件把台词写进楼层后，把标签插到对应台词后面。
    *    只动“带 ⇒ 的配音请求”，读回用 response.clone()，不改插件自己的提示词。
    * ------------------------------------------------------------------ */
+  /* @pure-begin 纯函数集中区：只吃字符串和普通对象，不碰 DOM/定时器/网络。测试脚本会把这一段整段抠出来在 Node 里跑 */
   const SND_TAG = /<(sfx|ambience)\b[^>]*>([^<>]{0,300}?)<\/\1\s*>/gi;
   const BGM_TAG = /<bgm\b[^>]*>([^<>]{1,200}?)<\/bgm\s*>/gi;
   let packNames = null, extrasJob = null;
@@ -1311,6 +1328,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 等插件报楼层号并写完正文（写完会调 updateMessageBlock，那一行拿到的是确切楼层） */
   function waitExtras(job, started) {
     if (extrasJob !== job) return;
+    try { waitExtrasTick(job, started); } catch (e) { extrasJob = null; warn('等待台词落盘', e); }
+  }
+
+  function waitExtrasTick(job, started) {
     const chat = liveCtx()?.chat || [];
     // 这次开始之后插件报的号才算数；报的是 user/系统楼层就不认
     if (lastBlockId >= 0 && lastBlockAt >= started - 1000 && chat[lastBlockId] && !chat[lastBlockId].is_user && !chat[lastBlockId].is_system) {
@@ -1346,65 +1367,80 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     setTimeout(() => waitExtras(job, started), 300);
   }
 
+  /**
+   * 把音效标签排进正文（纯函数，不写任何东西）。
+   * job: {rows: [{said, voiced}], sounds: [{said, n, tag, row}], bgm: string}
+   * 返回 {text, added, skipped}
+   */
+  function planExtras(text, job) {
+    let out = String(text ?? ''), cursor = 0, added = 0, skipped = 0;
+    const rows = job?.rows || [], sounds = job?.sounds || [];
+    // 原句和配音行的对应：精确 → 去标点 → 互相包含（至少 6 个字）
+    const rowFor = said => {
+      const n = normText(said);
+      return rows.find(r => r.said === said)
+        || rows.find(r => normText(r.said) === n)
+        || rows.find(r => {
+          const rn = normText(r.said);
+          return n.length >= 6 && rn.length >= 6 && (rn.includes(n) || n.includes(rn));
+        })
+        || null;
+    };
+    for (const {said, n, tag, row: host} of sounds) {
+      if (out.includes(tag)) { skipped++; continue; }
+      // 标签自己占一行时，解析阶段已经把它挂到上面那句/那条台词上了
+      const row = host || rowFor(n || normText(said));
+      let at = -1;
+      if (row) { at = out.indexOf(row.voiced, cursor); if (at < 0) at = out.indexOf(row.voiced); }
+      if (at >= 0) { at += row.voiced.length; cursor = at; }
+      // 对不上配音行：直接在正文里找到那句原话，插在它后面
+      else if (said || n) {
+        const probe = said || n;
+        let hit = out.indexOf(probe, cursor);
+        if (hit < 0) hit = out.indexOf(probe);
+        at = hit >= 0 ? hit + probe.length : out.length;
+        // 原话正好是引号里那一句时，别把标签塞进引号里；也跳过紧跟的句末标点
+        if (hit >= 0) while (/[”」』"’。！？!?…~～]/.test(out[at] || '')) at++;
+        if (hit >= 0) cursor = at;
+      } else at = out.length;
+      out = out.slice(0, at) + tag + out.slice(at);
+      added++;
+    }
+    // 配乐一律提到最前面：模型把它写在中间、结尾还是根本没写位置，这里统一搬到开头
+    if (job?.bgm) {
+      const bgmRe = new RegExp(BGM_TAG.source, 'gi');
+      const stripped = out.replace(bgmRe, '').replace(/^[ \t]+|[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+      const want = job.bgm + (stripped ? '\n' + stripped : '');
+      if (want !== out) { out = want; added++; }
+    }
+    return {text: out, added, skipped};
+  }
+  /* @pure-end */
+
   function commitExtras(job) {
     try {
       const c = liveCtx(), m = c?.chat?.[job.floor];
       if (!m) return;
       // 绝不往 user / 系统楼层写：转述局面下两边文字一样，认错就会写错地方
       if (m.is_user || m.is_system) { extrasTrace.push('目标楼层是 user 消息，放弃写入'); appendCatchTrace(); return; }
-      let text = String(m.mes ?? ''), cursor = 0, added = 0, skipped = 0;
-      // 原句和配音行的对应：精确 → 去标点 → 互相包含（至少 6 个字）
-      const rowFor = said => {
-        const n = normText(said);
-        return job.rows.find(r => r.said === said)
-          || job.rows.find(r => normText(r.said) === n)
-          || job.rows.find(r => {
-            const rn = normText(r.said);
-            return n.length >= 6 && rn.length >= 6 && (rn.includes(n) || n.includes(rn));
-          })
-          || null;
-      };
-      for (const {said, n, tag, row: host} of job.sounds) {
-        if (text.includes(tag)) { skipped++; continue; }
-        // 标签自己占一行时，解析阶段已经把它挂到上面那句/那条台词上了
-        const row = host || rowFor(n || normText(said));
-        let at = -1;
-        if (row) { at = text.indexOf(row.voiced, cursor); if (at < 0) at = text.indexOf(row.voiced); }
-        if (at >= 0) { at += row.voiced.length; cursor = at; }
-        // 对不上配音行：直接在正文里找到那句原话，插在它后面
-        else if (said || n) {
-          const probe = said || n;
-          let hit = text.indexOf(probe, cursor);
-          if (hit < 0) hit = text.indexOf(probe);
-          at = hit >= 0 ? hit + probe.length : text.length;
-          if (hit >= 0) cursor = at;
-        } else at = text.length;
-        text = text.slice(0, at) + tag + text.slice(at);
-        added++;
-      }
-      // 配乐一律提到最前面：模型把它写在中间、结尾还是根本没写位置，这里统一搬到开头
-      if (job.bgm) {
-        const bgmRe = new RegExp(BGM_TAG.source, 'gi');
-        const stripped = text.replace(bgmRe, '').replace(/^[ \t]+|[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
-        const want = job.bgm + (stripped ? '\n' + stripped : '');
-        if (want !== text) { text = want; added++; }
-      }
+      const plan = planExtras(m.mes, job);
+      const text = plan.text, added = plan.added, skipped = plan.skipped;
       extrasTrace.push(`写入：新增 ${added} 个，正文里已有 ${skipped} 个`); appendCatchTrace();
       if (!added) return;
       m.mes = text;
       if (Array.isArray(m.swipes) && m.swipe_id != null) m.swipes[m.swipe_id] = text;
-      try { c.updateMessageBlock?.(job.floor, m); } catch { /* 忽略 */ }
-      Promise.resolve(c.saveChat?.()).catch(() => { /* 存不了就算了，正文已经改好 */ });
+      try { c.updateMessageBlock?.(job.floor, m); } catch (e) { warn('重画楼层', e); }
+      Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true}));
       // 写完回头看一眼：插件如果又用自己的版本覆盖回去，这里会显示“被覆盖”
       setTimeout(() => {
         try {
           const now = String(liveCtx()?.chat?.[job.floor]?.mes ?? '');
           const mine = [...job.sounds.map(s => s.tag), job.bgm].filter(t => t && now.includes(t)).length;
           extrasTrace.push(`复核：正文里还有 ${mine} 个标签${mine ? '' : '（被插件覆盖回去了）'}`); appendCatchTrace();
-        } catch { /* 忽略 */ }
+        } catch (e) { warn('复核正文', e); }
       }, 1500);
-      try { top.toastr?.info?.(added > 1 ? `顺手写进 ${added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 忽略 */ }
-    } catch { /* 忽略 */ }
+      try { top.toastr?.info?.(added > 1 ? `顺手写进 ${added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 没装 toastr 就算了 */ }
+    } catch (e) { warn('写回标签', e, {toast: true}); }
   }
 
   /* ------------------------------------------------------------------ *
