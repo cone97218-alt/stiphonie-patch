@@ -1,1 +1,1 @@
-{"version":"1.17.3","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["「立即修复一遍」现在无视开关——点了就修，修完会提示『自动修复的开关是关着的』让你知道原因","用真实那条乱码（氛围音 ambience chip）验证过：能重建出按钮，文字/kind/sound 序号/token 都对"]}
+{"version":"1.18.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增「渲染探针」：在消息格式化的每个阶段（BEFORE_REGEX / AFTER_REGEX / AFTER_MARKDOWN）和渲染后的 DOM 上各记一笔，用来定位标签是在哪一步变成纯文本的","其他 →「渲染探针」把结果贴到页面底部（带复制），不用看控制台"]}

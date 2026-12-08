@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.17.3';
+  const VERSION = '1.18.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -433,6 +433,66 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         + (job ? `，请求${job.requested ? '已发出' : '没发出'}` : '，没有进行中的任务'),
         '小手机·补丁', {timeOut: 8000});
     } catch { /* 忽略 */ }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ⑪ 渲染探针：在消息格式化的每个阶段和渲染后的 DOM 上各记一笔，
+   *    用来定位“标签被吃成纯文本”到底发生在哪一步。
+   * ------------------------------------------------------------------ */
+  const stageLog = new Map();          // mesId -> {阶段: {len, span, bare}}
+  const SPAN_OK = /<span[^>]*sttts/i;
+  const BARE_TAG = /span class="sttts-/i;
+
+  function installStageProbe() {
+    const mf = ctx?.messageFormatter, stages = mf?.stage;
+    if (!mf?.addHook || !stages) return;
+    for (const [name, stage] of Object.entries(stages)) {
+      try {
+        mf.addHook((text, meta) => {
+          try {
+            const id = Number(meta?.messageId);
+            if (!Number.isFinite(id) || id < 0) return text;
+            const str = String(text ?? '');
+            const rec = stageLog.get(id) || {};
+            rec[name] = {len: str.length, span: SPAN_OK.test(str), bare: BARE_TAG.test(str)};
+            if (stageLog.size > 300) stageLog.clear();
+            stageLog.set(id, rec);
+          } catch { /* 忽略 */ }
+          return text;
+        }, {stage, order: 999});
+      } catch { /* 忽略 */ }
+    }
+  }
+
+  /** 渲染探针报告：最近几层楼在各个阶段的样子 */
+  function probeStagesReport() {
+    const lines = [];
+    const floors = [...doc.querySelectorAll('#chat .mes[mesid]')].slice(-12);
+    for (const mes of floors) {
+      const id = Number(mes.getAttribute('mesid'));
+      const rec = stageLog.get(id);
+      const box = mes.querySelector('.mes_text');
+      const text = String(box?.textContent || '');
+      const domSpan = box ? SPAN_OK.test(box.innerHTML) : false;
+      const bare = BARE_TAG.test(text);
+      if (!rec && !bare) continue;
+      const rows = [];
+      for (const [stage, v] of Object.entries(rec || {})) {
+        rows.push('  ' + stage + ' 长度=' + v.len + ' 有标签=' + (v.span ? '是' : '否') + ' 已变纯文本=' + (v.bare ? '是' : '否'));
+      }
+      const at = text.search(BARE_TAG);
+      lines.push('第 ' + id + ' 楼：' + (bare ? 'DOM 里已经是纯文本' : 'DOM 正常')
+        + (rows.length ? '\n' + rows.join('\n') : '\n  （没有阶段记录：这层可能是缓存重画的）')
+        + (domSpan ? '\n  DOM 里还有 sttts 标签' : '')
+        + (bare && at >= 0 ? '\n  片段：…' + text.slice(Math.max(0, at - 40), at + 200) + '…' : ''));
+      if (lines.length >= 3) break;
+    }
+    const report = lines.length
+      ? '【渲染探针】\n\n' + lines.join('\n\n')
+      : '【渲染探针】\n\n最近几层楼都没看到标签被吃成纯文本。\n如果页面上确实有，先把那一楼滚到可见处，再点一次。';
+    try { console.info(TAG + '\n' + report); } catch { /* 忽略 */ }
+    try { showCatch(report); } catch { /* 忽略 */ }
+    try { top.toastr?.info?.(lines.length ? '已贴出 ' + lines.length + ' 层楼的探针结果' : '探针没找到问题楼层', '小手机·补丁'); } catch { /* 忽略 */ }
   }
 
   function installHiddenVoice() {
@@ -1261,6 +1321,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'其他', path:'repairTags', label:'修复被吃掉的标签', type:'switch', hint:'有的美化卡会把渲染结果里的 < > 删掉；开了就把那些按钮按原样重建回来'},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求的正文和模型返回贴到页面底部，排错用"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
+    {tab:'其他', action:'stages', label:'渲染探针', type:'button', hint:'看出问题的楼层在格式化各阶段分别是什么样，用来定位是谁把标签吃成纯文本'},
     {tab:'其他', action:'probe', label:'看看坏掉的文字', type:'button', hint:'把楼层里像“标签残留”的文字抓出来贴到底部，复制发给作者就能定位'},
     {tab:'其他', action:'repair', label:'立即修复一遍', type:'button', hint:"把整本聊天的楼层过一遍，重建被吃掉的标签，并告诉你修好了几处"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
@@ -1523,6 +1584,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           afterPanelChange(item.path);
         },
         run(item) {
+          if (item.action === 'stages') { probeStagesReport(); return; }
           if (item.action === 'probe') { probeLeaks(); return; }
           if (item.action === 'repair') {
             const before = repairCount;
@@ -1981,6 +2043,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     setTimeout(seedMusicSource, 4000);        // 插件设置可能还没加载好，再试一次
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     loadCoreRules();
+    installStageProbe();
     mountWand();
     let tries = 0;
     const boot = () => {
