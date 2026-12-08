@@ -1,4 +1,4 @@
-# ST-iPhonie 补丁 · stiphonie-patch
+﻿# ST-iPhonie 补丁 · stiphonie-patch
 
 给「小手机」（[ST-iPhonie](https://github.com/hey8v0/ST-iPhonie)）打的几处覆盖式修正，用**酒馆助手（JS-Slash-Runner）脚本**的形式加载，不改插件本体、不会随插件更新失效。
 
@@ -105,6 +105,14 @@ window.addEventListener('st-iphoni:voice-changed', e => e.detail.mesIds);
 
 扩展哪天自己实现了这组接口（`typeof api.hasFloorVoice === 'function'`），补丁会自动让位，用它的。
 
+
+## 性能笔记
+
+- DOM 那遍按「变更楼层」处理（MutationObserver 给出脏集合，80ms 节流），不是每次渲染全量重扫；
+  流式输出时同一层楼只会被处理一次。
+- 每层只取一次原始正文（引号还原和「正文原样」共用）。
+- window.stIphonie 的兼容层按原始对象缓存（WeakMap），读多少次都只包一次。
+- 楼层语音索引在楼层编辑时增量更新，只有换聊天才整本重建。
 
 ## 已知限制
 

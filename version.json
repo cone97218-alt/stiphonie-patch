@@ -1,11 +1,12 @@
 ﻿{
-  "version": "1.3.0",
+  "version": "1.3.1",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
-    "新增公开接口（apiVersion 5）：hasFloorVoice / getVoicedFloors / getFloorVoiceState，纯数据、不依赖 DOM",
-    "单独配音：规则改为含直角引号与 *…* 心声",
-    "正文原样显示，波跟在后面；菜单里屏蔽「生图 / 配图」；声波 65% 平滑跟随"
+    "性能：DOM 那遍只处理变更过的楼层（dirty set + 80ms 节流），单层更新不再全量重扫",
+    "性能：原始正文每层只取一次；公开接口的索引改增量更新；window.stIphonie 兼容层加缓存",
+    "修正：切聊天后读到的还是旧 chat 数组（音源/引号判断可能串楼）",
+    "修正：停用补丁时把 window.stIphonie 还原，不留空壳"
   ]
 }

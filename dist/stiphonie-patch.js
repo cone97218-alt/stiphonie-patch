@@ -57,7 +57,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.3.0';
+  const VERSION = '1.3.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -161,7 +161,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * ------------------------------------------------------------------ */
   function rawOf(mes) {
     const id = Number(mes.getAttribute('mesid'));
-    const m = ctx?.chat?.[id];
+    const m = liveCtx()?.chat?.[id];
     if (!m) return '';
     return String(m.extra?.display_text ?? m.mes ?? '');
   }
@@ -187,11 +187,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * ② 引号保留
    *    渲染出来的译文永远是 “译文”；原文用的是什么引号，就从原始正文里找回来
    * ------------------------------------------------------------------ */
-  function fixQuotes(mes) {
+  function fixQuotes(mes, rawText = rawOf(mes)) {
     if (!OPTIONS.quotes.enabled) return;
     const units = mes.querySelectorAll('.sttts-utterance[data-sttts-line]');
     if (!units.length) return;
-    const rawText = rawOf(mes);
     const mesid = Number(mes.getAttribute('mesid'));
     let cursor = 0;
     for (const unit of units) {
@@ -272,11 +271,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return out;
   }
 
-  function keepOriginal(mes) {
+  function keepOriginal(mes, rawText = rawOf(mes)) {
     if (!OPTIONS.bilingual.enabled || !OPTIONS.bilingual.keepOriginal) return;
     const units = mes.querySelectorAll('.sttts-utterance[data-sttts-line]');
     if (!units.length) return;
-    const segs = tagSegments(rawOf(mes));
+    if (!rawText) return;
+    const segs = tagSegments(rawText);
     for (const unit of units) {
       const i = Number(unit.getAttribute('data-sttts-line'));
       const seg = segs[i];
@@ -468,25 +468,56 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /* ------------------------------------------------------------------ *
-   * 一次处理：把它们串起来
+   * 一次处理：只处理“变过的那几层”，其余跳过（流式输出时最省）
    * ------------------------------------------------------------------ */
-  function pass() {
-    if (!doc.querySelector('#chat')) return;
+  const dirtyFloors = new Set();
+  let needsFull = true;                       // 首次、切换聊天时整体过一遍
+
+  const markFloor = id => { if (Number.isFinite(id)) dirtyFloors.add(id); };
+
+  /** 一条 DOM 变动属于哪一层楼（自己改文本节点的那批不算，免得自己触发自己） */
+  function floorOfMutation(record) {
+    try {
+      const target = record.target;
+      if (!target || target.nodeType !== 1) return null;
+      if (target.closest('.sttts-utterance')) return null;      // 我们自己改的译文/声波
+      return target.closest('.mes[mesid]');
+    } catch { return null; }
+  }
+
+  function pass(force = false) {
+    const chat = doc.querySelector('#chat');
+    if (!chat) return;
     if (OPTIONS.publicApi !== false) installPublicApi();      // 扩展重新启用后会把它换回普通对象，这里补回来
-    for (const mes of doc.querySelectorAll('#chat .mes[mesid]')) {
+    const full = force || needsFull;
+    needsFull = false;
+    const list = full
+      ? chat.querySelectorAll('.mes[mesid]')
+      : [...dirtyFloors].map(id => chat.querySelector(`.mes[mesid="${id}"]`)).filter(Boolean);
+    dirtyFloors.clear();
+    for (const mes of list) {
       try {
-        placeTool(mes); keepOriginal(mes); fixQuotes(mes); fixBilingual(mes);
+        placeTool(mes);
+        const hasLines = !!mes.querySelector('.sttts-utterance');
+        if (hasLines) {
+          const raw = rawOf(mes);                            // 一次，两个修正共用
+          keepOriginal(mes, raw);
+          fixQuotes(mes, raw);
+          fixBilingual(mes);
+        }
         const id = Number(mes.getAttribute('mesid'));
-        if (Number.isFinite(id) && mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
+        if (hasLines && Number.isFinite(id) &&
+            mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
       } catch (e) { log('处理出错', e); }
     }
     sweepMenus();
   }
 
   let timer = 0;
+  /** 80ms 节流：一次批量里只跑一遍，流式输出时不会每帧都全量扫 */
   function queue() {
-    clearTimeout(timer);
-    timer = setTimeout(pass, 80);
+    if (timer) return;
+    timer = setTimeout(() => { timer = 0; pass(); }, 80);
   }
 
   /* ------------------------------------------------------------------ *
@@ -507,9 +538,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       try { es.on(type, fn); cleanups.push(() => es.removeListener(type, fn)); } catch { /* 忽略 */ }
     };
     for (const name of ['MESSAGE_RECEIVED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_UPDATED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'CHAT_CHANGED', 'MORE_MESSAGES_LOADED']) on(name, queue);
-    // 楼层语音索引的失效时机（只置脏，下次查询时重建）
+    // 楼层语音索引的失效时机（只置脏，下次查询时重建）+ DOM 那遍要不要全量
     for (const name of ['MESSAGE_RECEIVED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'CHAT_CHANGED']) {
-      on(name, id => { if (OPTIONS.publicApi !== false) markVoiceDirty(id); });
+      on(name, id => {
+        if (OPTIONS.publicApi !== false) markVoiceDirty(id);
+        if (name === 'CHAT_CHANGED' || name === 'MESSAGE_DELETED') needsFull = true;
+        else markFloor(Number(id));
+        queue();
+      });
     }
   }
 
@@ -730,6 +766,18 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return fallbackLines(text);
   }
 
+  /** 批量建索引时把格式列表算一次，别每条消息都重算 */
+  function textHasVoiceWith(text, formats) {
+    if (typeof text !== 'string' || !text || !/<(?:i-tts|tts)(?=[\s>])/i.test(text)) return false;
+    if (proto?.parseDialogue) {
+      for (const format of formats) {
+        try { if (proto.parseDialogue(text, format).length) return true; } catch { /* 换下一个 */ }
+      }
+      return false;
+    }
+    return fallbackLines(text);
+  }
+
   const messageText = m => {
     const t = m?.extra?.display_text ?? m?.mes;
     return typeof t === 'string' ? t : '';
@@ -757,9 +805,17 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   function buildVoiceIndex() {
-    const chat = Array.isArray(liveCtx()?.chat) ? liveCtx().chat : [];
+    const live = liveCtx();
+    const chat = Array.isArray(live?.chat) ? live.chat : [];
     const next = new Map();
-    if (voicesOn()) for (let i = 0; i < chat.length; i++) if (plannedVoice(chat[i])) next.set(i, true);
+    if (voicesOn()) {
+      const formats = formatsNow();                     // 整个索引只算一次
+      for (let i = 0; i < chat.length; i++) {
+        const m = chat[i];
+        if (!m || m.is_user || m.is_system) continue;
+        if (textHasVoiceWith(messageText(m), formats)) next.set(i, true);
+      }
+    }
     const before = voiceIndex;
     voiceIndex = next;
     indexDirty = false;
@@ -773,8 +829,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   function markVoiceDirty(mesId) {
-    indexDirty = true;
     const n = Number(mesId);
+    if (voiceIndex && Number.isFinite(n) && n >= 0) {
+      // 索引已经建好：只改这一楼，不用整本重扫
+      const m = liveCtx()?.chat?.[n];
+      if (voicesOn() && plannedVoice(m)) voiceIndex.set(n, true); else voiceIndex.delete(n);
+    } else {
+      indexDirty = true;
+    }
+    if (desiredQuotes.size > 400) desiredQuotes.clear();
     broadcast(Number.isFinite(n) && n >= 0 ? [n] : []);
   }
 
@@ -799,10 +862,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /* 往 window.stIphonie 上挂兼容层：原有字段全部保留，apiVersion 升到 5 */
+  const wrappedCache = new WeakMap();      // 同一个原始对象只包一次，别每次读 window.stIphonie 都新建一个
+
   function wrapPublicApi(raw) {
     if (!raw || typeof raw !== 'object') return raw;
     if (raw.__stipnPublicV5) return raw;
     if (typeof raw.hasFloorVoice === 'function') return raw;   // 扩展哪天自己实现了 v5：用它的，不抢
+    const cached = wrappedCache.get(raw);
+    if (cached) return cached;
     const api = {
       ...raw,
       apiVersion: Math.max(5, Number(raw.apiVersion) || 0),
@@ -812,7 +879,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     };
     try { Object.defineProperty(api, '__stipnPublicV5', { value: true, enumerable: false }); } catch { /* 忽略 */ }
     try { Object.defineProperty(api, '__stipnRaw', { value: raw, enumerable: false }); } catch { /* 忽略 */ }
-    return Object.freeze(api);
+    const frozen = Object.freeze(api);
+    wrappedCache.set(raw, frozen);
+    return frozen;
   }
 
   let rawApi = null;
@@ -861,11 +930,21 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const chat = doc.querySelector('#chat');
     if (!chat) return false;
     const mo = new top.MutationObserver(records => {
+      let any = false;
       for (const r of records) {
-        if (!r.addedNodes?.length) continue;
-        queue();
-        return;
+        const host = floorOfMutation(r);
+        if (host) { markFloor(Number(host.getAttribute('mesid'))); any = true; continue; }
+        for (const n of r.addedNodes || []) {
+          if (n.nodeType !== 1) continue;
+          if (n.matches?.('.mes[mesid]')) { markFloor(Number(n.getAttribute('mesid'))); any = true; continue; }
+          const inside = n.querySelectorAll?.('.mes[mesid]');   // 一次插入多楼（懒加载/整段重画）
+          if (inside?.length) {
+            for (const mes of inside) markFloor(Number(mes.getAttribute('mesid')));
+            any = true;
+          }
+        }
       }
+      if (any) queue();
     });
     mo.observe(chat, { childList: true, subtree: true });
     cleanups.push(() => mo.disconnect());
@@ -897,9 +976,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
       if (!observe() && tries++ < 100) return setTimeout(boot, 100);
-      pass();
-      setTimeout(pass, 400);
-      setTimeout(pass, 1200);
+      pass(true);
+      setTimeout(() => pass(true), 400);
+      setTimeout(() => pass(), 1200);
       console.info(TAG + ' v' + VERSION + ' 已生效：' + [
         OPTIONS.waves.enabled && '声波 ' + Math.round(OPTIONS.waves.scale * 100) + '%',
         OPTIONS.quotes.enabled && '引号保留',
@@ -920,6 +999,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (const fn of cleanups.splice(0)) { try { fn(); } catch { /* 忽略 */ } }
     removeCSS();
     for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra');
+    // 把 window.stIphonie 还原成扩展原来的对象，别留一个空壳兼容层
+    try {
+      const desc = Object.getOwnPropertyDescriptor(top, 'stIphonie');
+      if (desc?.get) {
+        if (rawApi) Object.defineProperty(top, 'stIphonie', { value: rawApi, writable: true, configurable: true, enumerable: true });
+        else delete top.stIphonie;
+      }
+    } catch { /* 忽略 */ }
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
   }
