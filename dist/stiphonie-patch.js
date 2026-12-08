@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.9';
+  const VERSION = '1.19.10';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1110,7 +1110,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
               showCatch(report, focus);
               try { top.toastr?.info?.('配音请求已贴在页面底部，点「只看重点」直接看补丁加的规则', '小手机·补丁'); } catch { /* 忽略 */ }
             }
-            maybeExtras(answer, floorFromRequest(init?.body));
+            maybeExtras(answer);
           }).catch(() => { /* 读不到就算了 */ });
         }
       } catch { /* 忽略 */ }
@@ -1466,63 +1466,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { /* 忽略 */ }
   }
 
+  /** 配乐/音效规则里要看“这层楼正文有没有标签”时用的楼层：最近的角色回复 */
   function voiceFloor() {
     const chat = liveCtx()?.chat || [];
     const isReply = i => !!chat[i] && !chat[i].is_user && !chat[i].is_system;
     if (Number.isFinite(lastMesid) && lastMesid >= 0 && isReply(lastMesid)) return lastMesid;
     for (let i = chat.length - 1; i >= 0; i--) if (isReply(i)) return i;
     return -1;
-  }
-
-  /** 标签可能落进去的几层楼：最近的角色回复（新的在前），用来在“转述”这种两边文字一样的情况下认人 */
-  function replyFloors(take = 4) {
-    const chat = liveCtx()?.chat || [];
-    const out = [];
-    if (Number.isFinite(lastMesid) && lastMesid >= 0 && chat[lastMesid] && !chat[lastMesid].is_user) out.push(lastMesid);
-    for (let i = chat.length - 1; i >= 0 && out.length < take; i--) {
-      if (chat[i] && !chat[i].is_user && !chat[i].is_system && !out.includes(i)) out.push(i);
-    }
-    return out;
-  }
-
-  /**
-   * 从配音请求体里认出这次配的是哪一层楼。
-   * 插件内部知道 id，但不会告诉我们；好在它的请求里带着【这段正文】＝那一层楼的正文，
-   * 拿它去和每层楼的 mes 对，比“用户最后点了谁”可靠得多（转述时两边文字一样也不会认错）。
-   */
-  function requestStoryText(body) {
-    try {
-      const json = JSON.parse(String(body ?? ''));
-      const list = Array.isArray(json?.messages) ? json.messages : null;
-      if (!list) return '';
-      const all = list.map(m => (typeof m?.content === 'string' ? m.content : '')).join('\n');
-      const at = all.indexOf('【这段正文】');
-      if (at < 0) return '';
-      return all.slice(at + '【这段正文】'.length).replace(/【[^】]*】[\s\S]*$/, '').trim();
-    } catch { return ''; }
-  }
-
-  /** 拿正文里几段有辨识度的片段当fingerprint，看哪层楼对得上 */
-  function floorFromRequest(body) {
-    const text = requestStoryText(body).replace(/\s+/g, ' ').trim();
-    if (text.length < 8) return -1;
-    const probes = [];
-    const step = Math.max(16, Math.floor(text.length / 4));
-    for (let at = 0; at < text.length && probes.length < 4; at += step) {
-      const p = text.slice(at, at + 20).trim();
-      if (p.length >= 8) probes.push(p);
-    }
-    if (!probes.length) probes.push(text.slice(0, 20));
-    const chat = liveCtx()?.chat || [];
-    let best = -1, bestScore = 0;
-    for (let i = chat.length - 1; i >= 0; i--) {
-      const m = chat[i];
-      if (!m || m.is_user || m.is_system) continue;
-      const hay = String(m.mes ?? '').replace(/\s+/g, ' ');
-      const score = probes.filter(p => hay.includes(p)).length;
-      if (score > bestScore) { best = i; bestScore = score; }
-    }
-    return bestScore >= Math.min(2, probes.length) ? best : -1;
   }
 
   /**
@@ -1548,27 +1498,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 最近这一分钟内插件刚重画过的那层楼（配音写完就在这儿） */
   const recentBlock = () => (lastBlockId >= 0 && Date.now() - lastBlockAt < 120000 ? lastBlockId : -1);
 
-  function maybeExtras(answer, asked) {
+  function maybeExtras(answer) {
     const {rows, sounds, bgm} = readExtras(answer);
     extrasTrace = [`解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
     if (!sounds.length && !bgm) { extrasTrace.push('没有可写的标签'); appendCatchTrace(); return; }
-    // 认楼层：① 插件刚重画过的那层（最准）② 请求正文对得上的那层 ③ 最近的角色回复
-    const fromRequest = Number.isFinite(asked) && asked >= 0 && liveCtx()?.chat?.[asked] ? asked : -1;
-    const watched = recentBlock();
-    const watchedOk = watched >= 0 && liveCtx()?.chat?.[watched] && !liveCtx().chat[watched].is_user;
-    const floors = [...new Set([watchedOk ? watched : -1, fromRequest, ...replyFloors()].filter(i => i >= 0))];
-    const floor = floors[0] ?? voiceFloor();
-    const m = liveCtx()?.chat?.[floor];
-    if (!m) { extrasTrace.push('找不到角色回复楼层，不写'); appendCatchTrace(); return; }
-    extrasTrace.push(watchedOk ? `插件刚重画第 ${watched + 1} 楼`
-      : fromRequest >= 0 ? `按请求正文认到第 ${fromRequest + 1} 楼`
-      : '认不出楼层，退回最近的角色回复');
+    // 楼层号等插件自己报（updateMessageBlock）；报之前先等着，不猜
+    extrasJob = {floor: -1, floors: [], rows, sounds, bgm, before: '', last: 0};
     appendCatchTrace();
-    const job = {floor, floors: floors.length ? floors : [floor], rows, sounds, bgm, before: String(m.mes ?? ''), last: 0};
-    // 已经写进去了（插件比我们读回得快）：直接当作“刚写完”
-    if (rows.length && rows.every(r => job.before.includes(r.voiced))) job.last = Date.now();
-    extrasJob = job;
-    waitExtras(job, Date.now());
+    waitExtras(extrasJob, Date.now());
   }
 
   /** 在候选楼层里找“插件已经把台词写进去”的那一层 */
@@ -1583,26 +1520,40 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return -1;
   }
 
-  /** 等插件把台词写进这层楼（它写的就是我们见过的那些 voiced 串），稳住了再插标签 */
+  /** 等插件报楼层号并写完正文（写完会调 updateMessageBlock，那一行拿到的是确切楼层） */
   function waitExtras(job, started) {
     if (extrasJob !== job) return;
+    const chat = liveCtx()?.chat || [];
+    // 这次开始之后插件报的号才算数；报的是 user/系统楼层就不认
+    if (lastBlockId >= 0 && lastBlockAt >= started - 1000 && chat[lastBlockId] && !chat[lastBlockId].is_user && !chat[lastBlockId].is_system) {
+      if (job.floor !== lastBlockId) {
+        job.floor = lastBlockId;
+        job.floors = [lastBlockId];
+        job.before = '';
+        job.last = 0;
+        extrasTrace.push(`插件报来第 ${lastBlockId + 1} 楼`); appendCatchTrace();
+      }
+    }
     const hit = findWritten(job);
     if (hit >= 0) {
       job.floor = hit;
-      const text = String(liveCtx()?.chat?.[hit]?.mes ?? '');
+      const text = String(chat[hit]?.mes ?? '');
       if (text !== job.before) { job.last = Date.now(); job.before = text; }
     }
     const done = job.rows.length
       ? hit >= 0 && job.last && Date.now() - job.last > 500
-      // 只有标签、没有台词行：不用等台词落盘
-      : Date.now() - started > 1500;
+      // 只有标签、没有台词行：等插件报号就够了
+      : job.floor >= 0 && Date.now() - started > 1500;
     if (done) {
       extrasTrace.push(`写到第 ${job.floor + 1} 楼（角色回复）`); appendCatchTrace();
       extrasJob = null; commitExtras(job); return;
     }
     if (Date.now() - started > 90000) {
-      extrasTrace.push('等台词落盘超时（90 秒），仍然试着写'); appendCatchTrace();
-      extrasJob = null; commitExtras(job); return;
+      extrasTrace.push(job.floor >= 0 ? '等台词落盘超时（90 秒），仍然试着写' : '等了 90 秒也没收到插件的楼层号，这次不写');
+      appendCatchTrace();
+      extrasJob = null;
+      if (job.floor >= 0) commitExtras(job);
+      return;
     }
     setTimeout(() => waitExtras(job, started), 300);
   }
