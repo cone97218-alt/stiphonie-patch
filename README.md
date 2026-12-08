@@ -8,7 +8,7 @@
 | ④ | 工具按钮归位 | 每层楼右侧的「小手机工具」收进酒馆原生的 `⋯ 更多` 菜单，并去掉菜单里的「生图 / 配图」 |
 | ⑤ | 隐藏楼层可用 | 隐藏（`is_system`）的旧楼也能生成配音；它的声道不再显示成 `<i-tts>` 原文，而是正常画出声波 |
 | ⑥ | 配音顺手写音效 / 配歌 | 手动配音那一次请求里补上「正文音效」「背景音乐」的规则，模型写的 `<sfx>/<ambience>/<bgm>` 自动插进正文 |
-| ⑦ | 默认音源 | 设置 → 音乐 里没有音源时，自动加「GD音乐台」（网易云 + JOOX） |
+| ⑦ | 默认音源 | 设置 → 音乐 里没有音源时，自动加「落月API」（QQ音乐 + 网易云）和「GD音乐台」 |
 | ⑧ | 正文干净 | 正文请求里剪掉「音效 / 配乐 / 台词」三段规则，标签只在手动配音那次请求里出现 |
 | ⑨ | 控制面板 | 酒馆的 **魔法棒菜单 →「手机补丁」**：Vue 面板，逐项开关，改完即时生效并存本地 |
 
@@ -112,25 +112,30 @@ debug:     false
 - `storyPrompt.all: true` → 连插件别的规则也一起剪掉（只在正文请求里，谨慎用：记忆/人设都没了）。
 - 剪掉以后，正文里就不会再有 `<sfx>`/`<bgm>`/`<tts>`，想给某层楼补标签就点「整楼生成语音 / 重新标注台词」。
 
-## ⑦ 默认音源：GD音乐台
+## ⑦ 默认音源：落月API + GD音乐台
 
 插件本身不带音源。补丁发现 设置 → 音乐 里缺这几条时，会自动加上（**刷新一次页面**才出现在列表里）：
 
 | 音源 | 平台 | 搜索 | 取歌 |
 |---|---|---|---|
+| 落月API · QQ音乐 | `tencent` | `/v2/music/tencent?word={{query}}&num=30` | `/v2/music/tencent?id={{id}}&quality=8` |
+| 落月API · 网易云 | `netease` | `/v2/music/netease?word={{query}}&num=30` | `/v2/music/netease?id={{id}}&quality=3` |
 | GD音乐台 | 网易云 `netease` | `types=search&source=netease&name={{query}}&count=30&pages=1` | `types=url&source=netease&id={{id}}&br=320` |
 | GD音乐台 · JOOX | `joox` | 同上，`source=joox` | 同上，`source=joox` |
 
-歌词都是 `types=lyric&source=<平台>&id={{id}}`。地址前缀统一是 `https://music-api.gdstudio.xyz/api.php?`。
+落月API 前缀 `https://api.vkeys.cn/v2/music/`，歌词 `/lyric?id={{id}}`，列表在 `data` 里，歌名 `song`、歌手 `singer`、链接 `data.url`、歌词 `data.lrc`。
+落月把“搜索”和“取链接”合成一个接口（`?word=` 搜、`?id=` 取链接），所以这两条音源不用配专辑/歌手/歌单搜索。
 
-**实测能用的只有这两个平台**：`tencent/qq`、`kuwo`、`kugou`、`migu`、`tidal`、`spotify`、`youtube`、`qobuz`、`deezer` 目前一律返回 400。
-**接口一共只有这几种**：`search`（只搜单曲）、`url`、`pic`、`lyric`、`playlist`（按 id 取整个歌单）、`autosource`、`userlist`。
-没有 `album`、`artist`（返回 400），也没有“按名字搜歌单”（`playlist&name=` 返回空数组），
-所以插件里「搜专辑 / 搜歌手 / 搜歌单」那几栏配不了——填了 `playlistSearch` 也只会搜出空列表。
+GD 前缀 `https://music-api.gdstudio.xyz/api.php?`，歌词 `types=lyric&source=<平台>&id={{id}}`。
 
-- 只加一次：删掉以后不会自己长回来；要再加执行 `__stiphoniePatch.addGdSource()`。
-- 想换平台，把地址里的 `source=netease` 改成 `joox` 即可。
-- 该接口是第三方公开服务（[GD音乐台](https://music.gdstudio.xyz)），按它自己的声明**仅供个人学习试听，禁止下载/传播/商用**，用它即表示同意。
+**2025-12 起 GD 的 `search` 对整个返回 `[]`（任何平台、任何词），等于搜不到歌**，所以落月这两条排在它前面先试；
+插件在某个音源取不到链接时会自动换下一个音源，两边都留着不冲突。
+
+- GD **实测能用的只有这两个平台**：`tencent/qq`、`kuwo`、`kugou`、`migu`、`tidal`、`spotify`、`youtube`、`qobuz`、`deezer` 目前一律返回 400。
+  **接口一共只有这几种**：`search`（只搜单曲）、`url`、`pic`、`lyric`、`playlist`（按 id 取整个歌单）、`autosource`、`userlist`。
+  没有 `album`、`artist`（返回 400），也没有“按名字搜歌单”（`playlist&name=` 返回空数组）。
+- 只加一次：删掉以后不会自己长回来；要再加执行 `__stiphoniePatch.addGdSource()`（面板「音乐」里也有按钮）。
+- 两个都是第三方公开服务（[落月API](https://api.vkeys.cn)、[GD音乐台](https://music.gdstudio.xyz)），按各自声明**仅供个人学习试听，禁止下载/传播/商用**，用它即表示同意。
 
 ## ⑨ 控制面板
 
@@ -143,7 +148,7 @@ debug:     false
 | 菜单 | 按钮收进「更多」/ 图标大小 / 菜单里隐藏生图（隐生图和搬家互相独立） |
 | 隐藏楼层 | 补丁接管隐藏楼 / 允许生成配音 / 重画楼里的标签（含音效、配乐） |
 | 注入 | 配音时补音效 / 配音时补配乐 / 正文不写音效配乐 / 连别的规则一起剪 |
-| 音乐 | 自动添加音源 / 重新添加 GD 音乐台 |
+| 音乐 | 自动添加音源 / 重新添加默认音源 |
 | 其他 | 目录插件接口 / 修复被吃掉的标签 / 抓配音请求 / 调试日志 / 自检 |
 
 - **插件开关也联动**：「补音效 / 补配乐」还会看插件自己那两项（设置 → 音效 → 正文音效；设置 → 音乐）。插件没开时这两项变灰，鼠标停留会提示原因。

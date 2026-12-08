@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.4';
+  const VERSION = '1.19.5';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1289,7 +1289,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const ok = [wantSounds && '音效', wantBgm && '配乐'].filter(Boolean).join(' + ');
     const nameCount = wantSounds ? '音效名单 ' + ((names?.sfx?.length || 0) + (names?.ambience?.length || 0)) + ' 个' : '';
     extrasNote = '这次补的是 ' + ok + '（' + [nameCount, ...notes.filter(Boolean)].filter(Boolean).join('；') + '）';
-    const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
+    const out = ['【另外两件事：只写标签，不写正文】', '标签紧跟在让它成立的那句话后面（排在同一句的行尾，或紧接的下一行都行），不要集中堆在最后；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
     if (wantSounds) out.push('', pluginSoundRule(names));
     if (wantBgm) out.push('', pluginBgmRule(s));
     return out.filter(Boolean).join('\n');
@@ -1394,22 +1394,37 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const rows = [], sounds = [];
     let bgm = '';
     const text = String(answer ?? '');
+    const NO_TAG = new RegExp(SND_TAG.source, 'gi');
+    let anchor = null;   // 上一句：{said, n, row}；单独一行的标签挂到它上面
+    const push = (tag, said, row) => {
+      if (cleanTagText(tag)) return;
+      sounds.push({said: said || '', n: normText(said || ''), tag, row: row || null});
+    };
     for (const line of text.split(/\r?\n/)) {
       const m = /^\s*(?:[-*•·]|\d+[.、)）])?\s*(.+?)\s*(?:⇒|=>|→|➡)\s*(.+?)\s*$/.exec(line);
       if (m) {
         const said = m[1].replace(/^[“"「『‘'\s]+|[”"」』’'\s]+$/g, '').trim();
-        rows.push({said, voiced: m[2].trim()});
-        // 有的模型会把音效跟配音写在同一行（原句 ⇒ 格式 <sfx>…</sfx>），也要收
-        for (const t of line.matchAll(SND_TAG)) if (!cleanTagText(t[0])) sounds.push({said, n: normText(said), tag: t[0]});
+        // 配音那条后面可能也跟了音效标签，写正文本体时要去掉
+        const voiced = m[2].replace(NO_TAG, '').trim();
+        const row = {said, voiced};
+        rows.push(row);
+        for (const t of line.matchAll(SND_TAG)) push(t[0], said, row);
+        anchor = {said, n: normText(said), row};
         continue;
       }
       const tags = [...line.matchAll(SND_TAG)];
-      if (!tags.length) continue;
-      for (const t of tags) {
-        if (cleanTagText(t[0])) continue;
-        const said = line.slice(0, t.index).replace(/^(?:原句|原话|台词)\s*[:：]\s*/, '').trim();
-        if (said) sounds.push({said, n: normText(said), tag: t[0]});
+      if (!tags.length) {
+        const plain = line.replace(/^\s*(?:[-*•·]|\d+[.、)）])?\s*/, '').trim();
+        // 「【音效】」「配乐：」这种小节标题不是句子，不能当锚点
+        if (plain && !/^【[^】]*】$/.test(plain) && !/[:：]$/.test(plain)) anchor = {said: plain, n: normText(plain), row: null};
+        continue;
       }
+      // 标签前面还有字（「他推开门。<sfx>开门</sfx>」）：就挂这句
+      // 标签自己占一行：挂到上面那句（上面是台词行就用它的原句）
+      const before = line.slice(0, tags[0].index).replace(/^(?:原句|原话|台词)\s*[:：]\s*/, '').trim();
+      const host = before ? {said: before, n: normText(before), row: null} : anchor;
+      for (const t of tags) push(t[0], host?.said || '', host?.row || null);
+      if (before) anchor = host;
     }
     const found = [...text.matchAll(BGM_TAG)].filter(t => t[1] && !PLACEHOLDER.test(t[1].trim()));
     if (found.length) bgm = found[found.length - 1][0];
@@ -1443,9 +1458,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const m = liveCtx()?.chat?.[job.floor];
     const text = String(m?.mes ?? '');
     if (text !== job.before) job.last = Date.now();
-    const done = job.rows.length ? job.rows.every(r => text.includes(r.voiced)) : !!job.last;
-    if (done && job.last && Date.now() - job.last > 500) { extrasJob = null; commitExtras(job); return; }
-    if (Date.now() - started > 90000) { extrasJob = null; return; }
+    const done = job.rows.length
+      ? job.rows.every(r => text.includes(r.voiced)) && job.last && Date.now() - job.last > 500
+      // 只有标签、没有台词行（模型把标签单独写在最后）：不用等台词落盘
+      : Date.now() - started > 1500;
+    if (done) { extrasJob = null; commitExtras(job); return; }
+    if (Date.now() - started > 90000) { extrasJob = null; commitExtras(job); return; }
     setTimeout(() => waitExtras(job, started), 300);
   }
 
@@ -1465,9 +1483,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           })
           || null;
       };
-      for (const {said, n, tag} of job.sounds) {
+      for (const {said, n, tag, row: host} of job.sounds) {
         if (text.includes(tag)) continue;
-        const row = rowFor(n || normText(said));
+        // 标签自己占一行时，解析阶段已经把它挂到上面那句/那条台词上了
+        const row = host || rowFor(n || normText(said));
         let at = -1;
         if (row) { at = text.indexOf(row.voiced, cursor); if (at < 0) at = text.indexOf(row.voiced); }
         if (at >= 0) { at += row.voiced.length; cursor = at; }
@@ -1500,6 +1519,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    *    JOOX（joox）；QQ/酷我/酷狗/咪咕/Tidal/Spotify 等返回 400。
    *    它的接口只有 search / url / lyric / pic / playlist(按 id)，没有 album、
    *    artist，也没有“按名字搜歌单”，所以插件的歌单搜索配不了。
+   *    2025-12：它的 search 开始整个返回 []（任何平台、任何词），等于搜不到歌，
+   *    所以另加落月API（api.vkeys.cn）两条音源兜底，排在它前面先试。
    *    只加一次：删掉以后不会自己长回来；要再加执行 __stiphoniePatch.addGdSource()
    * ------------------------------------------------------------------ */
   const GD_BASE = 'https://music-api.gdstudio.xyz/api.php?';
@@ -1516,12 +1537,36 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     gdSource('gd-joox', 'GD音乐台 · JOOX', 'joox'),        // 港台/东南亚曲库
   ];
 
+  /* 落月API（api.vkeys.cn）：GD 的搜索接口时不时整体返回 []，加两个兜底音源。
+     它把搜索和取链接合成一个接口（?word= 搜，?id= 取链接），字段都一样。 */
+  const luoyueSource = (id, name, kind, quality) => ({
+    id, name, enabled: true,
+    search: `https://api.vkeys.cn/v2/music/${kind}?word={{query}}&num=30`,
+    url: `https://api.vkeys.cn/v2/music/${kind}?id={{id}}&quality=${quality}`,
+    lyric: `https://api.vkeys.cn/v2/music/${kind}/lyric?id={{id}}`,
+    listPath: 'data', idPath: 'id', titlePath: 'song', artistPath: 'singer',
+    urlPath: 'data.url', lyricPath: 'data.lrc',
+  });
+  /** 验证过能出链接的是 QQ 这条（网易云那条对方服务端有时给空链接，留着当备胎） */
+  const LUOYUE_SOURCES = [
+    luoyueSource('ly-qq', '落月API · QQ音乐', 'tencent', 8),
+    luoyueSource('ly-netease', '落月API · 网易云', 'netease', 3),
+  ];
+
   function seedMusicSource() {
     if (OPTIONS.defaultSource?.enabled === false) return false;
     let added = 0;
     try {
       const music = ttsSettings()?.music;
       if (!music || !Array.isArray(music.sources)) return false;
+      // 落月放在前面：GD 的搜索接口坏了先试能用的那个
+      for (const src of LUOYUE_SOURCES) {
+        if (music.sources.some(x => x?.id === src.id)) continue;
+        try { if (top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
+        music.sources.unshift({...src});
+        try { top.localStorage.setItem('stipn.gdSource.' + src.id, '1'); } catch { /* 忽略 */ }
+        added++;
+      }
       for (const src of GD_SOURCES) {
         if (music.sources.some(x => x?.id === src.id)) continue;
         try { if (top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
@@ -1531,12 +1576,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       }
       if (!added) return false;
       Promise.resolve(liveCtx()?.saveSettingsDebounced?.()).catch(() => { /* 存不上就下次 */ });
-      setTimeout(() => { try { top.toastr?.info?.(`已加入 ${added} 条默认音源（GD音乐台，设置 → 音乐，刷新一次可见）`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
+      setTimeout(() => { try { top.toastr?.info?.(`已加入 ${added} 条默认音源（落月API / GD音乐台，设置 → 音乐，刷新一次可见）`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
       return true;
     } catch { return false; }
   }
   const addGdSource = () => {
-    for (const src of GD_SOURCES) { try { top.localStorage.removeItem('stipn.gdSource.' + src.id); } catch { /* 忽略 */ } }
+    for (const src of [...LUOYUE_SOURCES, ...GD_SOURCES]) { try { top.localStorage.removeItem('stipn.gdSource.' + src.id); } catch { /* 忽略 */ } }
     return seedMusicSource();
   };
 
@@ -1568,8 +1613,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'注入', path:'voiceExtras.bgm', label:'配音时补配乐', type:'switch', need:'bgm', hint:'手动配音那一次请求里加配乐规则，写回的 <bgm> 放正文最前面'},
     {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
-    {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加 GD 音乐台（网易云 + JOOX），刷新一次可见"},
-    {tab:'音乐', action:'gd', label:'重新添加 GD 音乐台', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
+    {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐 + 网易云）和 GD 音乐台，刷新一次可见"},
+    {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
     {tab:'其他', path:'repairTags', label:'修复被吃掉的标签', type:'switch', hint:'有的美化卡会把渲染结果里的 < > 删掉；开了就把那些按钮按原样重建回来'},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条"},
@@ -1894,7 +1939,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
           // 音乐
           lines.push(on('defaultSource.enabled')
-            ? '如果设置 → 音乐里没有音源，会自动补一条 GD 音乐台（网易云 / JOOX）'
+            ? '如果设置 → 音乐里没有音源，会自动补落月API（QQ音乐 / 网易云）和 GD 音乐台'
             : '不碰设置里的音源');
 
           // 其他
