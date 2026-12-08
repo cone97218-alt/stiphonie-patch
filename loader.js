@@ -19,9 +19,10 @@
 
   const TAG = '[小手机·补丁]';
   const SOURCES = [
+    // raw 最快反映新提交（缓存约 5 分钟），jsDelivr 的 @main 可能压着旧版十几小时，所以放在后面
+    `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${FILE}`,
     `https://cdn.jsdelivr.net/gh/${OWNER}/${REPO}@${BRANCH}/${FILE}`,
     `https://fastly.jsdelivr.net/gh/${OWNER}/${REPO}@${BRANCH}/${FILE}`,
-    `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${FILE}`,
   ];
 
   const top = (() => {
