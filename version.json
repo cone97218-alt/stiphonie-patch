@@ -1,1 +1,1 @@
-{"version":"1.10.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["清理：删除整组「文本」相关代码（引号还原、双语去重、正文原样、解析前摆正），约 11k 字符","原因：台词格式用自由正文时插件本身就不重排引号、不补译文，这些补丁是空转","面板少一个 Tab（外观 / 菜单 / 隐藏楼层 / 配音 / 音乐 / 其他）"]}
+{"version":"1.10.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["删除：菜单的兜底扫描（sweepMenus，每 2 秒翻一遍 body，observer 已经覆盖）","解耦：「隐藏生图」不再依赖「收进更多」，不搬按钮也能单独隐藏生图","顺手：面板里改动会立刻作用到已经开着的菜单"]}

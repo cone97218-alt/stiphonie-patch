@@ -47,7 +47,7 @@ debug:     false
 - `waves.staggerMs`：相邻柱子错开的毫秒。`0` = 完全同步
 - `quotes.keepCurly`：原文就是弯引号时要不要也保持（`false` 会统一成直角引号，一般不用动）
 - `tools.enabled: false`：工具按钮留在原来的位置
-- `tools.hideDrawInMenu: false`：把「生图 / 配图」放回菜单（默认屏蔽）
+- `tools.hideDrawInMenu: false`：把「生图 / 配图」放回菜单（默认屏蔽；和「收进更多」互不影响）
 - `hiddenVoice.enabled: false`：完全回到插件原样（隐藏楼层不能配音，也不画声波）
 - `hiddenVoice.write: false`：只保留「声波显示」那部分，不碰隐藏标记（零风险）
 - `hiddenVoice.render: false`：只保留「能配音」，隐藏楼层里仍然显示标签原文
@@ -132,7 +132,7 @@ debug:     false
 | Tab | 里有什么 |
 |---|---|
 | 外观 | 声波图标 / 大小 / 起伏平滑 / 错峰 / 就绪圆点 / 播过标记 / 颜色 |
-| 菜单 | 收进更多 / 隐藏生图 / 图标大小 |
+| 菜单 | 收进更多 / 隐藏生图 / 图标大小（后两项独立，关掉搬按钮也能单独隐藏生图） |
 | 隐藏楼层 | 允许配音 / 临时取消隐藏 / 显示声波 |
 | 配音 | 补音效配乐 / 音效 / 配乐 / 正文不写标签 / 正文只留故事 |
 | 音乐 | 自动加音源 / 重新添加 GD 音乐台 |

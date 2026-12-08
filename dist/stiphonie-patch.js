@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.10.0';
+  const VERSION = '1.10.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -214,7 +214,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   const HIDE_ITEMS = [/生图/, /配图/];
 
   function cleanMenu(menu) {
-    if (!OPTIONS.tools.enabled || !OPTIONS.tools.hideDrawInMenu) return;
+    if (OPTIONS.tools.hideDrawInMenu === false) return;      // 和「收进更多」互不影响
     for (const item of menu.querySelectorAll('button[role="menuitem"]')) {
       const label = (item.textContent || '').trim();
       if (!label) continue;
@@ -225,8 +225,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     }
   }
 
+  /** 菜单是直接挂在 body 上的：盯着 body 新增的节点就够了（开关在 cleanMenu 里现判，随时改都生效） */
   function watchMenus() {
-    if (!OPTIONS.tools.enabled || !OPTIONS.tools.hideDrawInMenu) return;
     if (!doc.body) return;
     const mo = new top.MutationObserver(records => {
       for (const r of records) {
@@ -238,19 +238,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     });
     mo.observe(doc.body, { childList: true, subtree: false });
     cleanups.push(() => mo.disconnect());
-  }
-
-  /** 菜单已经开着的话再扫一遍（兜底）。整页 querySelectorAll 不便宜，所以两秒最多一次，
-   *  而且只看 body 的直接子节点（菜单就是直接挂在 body 上的） */
-  let lastSweep = 0;
-  function sweepMenus() {
-    if (!OPTIONS.tools.enabled || !OPTIONS.tools.hideDrawInMenu) return;
-    const now = Date.now();
-    if (now - lastSweep < 2000) return;
-    lastSweep = now;
-    for (const el of doc.body?.children || []) {
-      if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
-    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -500,7 +487,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
       } catch (e) { log('处理出错', e); }
     }
-    sweepMenus();
   }
 
   let timer = 0;
@@ -1036,7 +1022,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function afterPanelChange(path) {
     try {
       if (String(path).startsWith('waves.')) { removeCSS(); injectCSS(); }
-      if (/^(waves|quotes|bilingual|tools|hiddenVoice)\./.test(path)) { needsFull = true; pass(true); }
+      if (/^(waves|tools|hiddenVoice)\./.test(path)) { needsFull = true; pass(true); }
+      // 已经开着的菜单也跟着变（不用等下次点开）
+      if (path === 'tools.hideDrawInMenu') {
+        for (const el of doc.body?.children || []) if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
+      }
       if (path === 'publicApi') { if (OPTIONS.publicApi === false) restorePublicApi(); else installPublicApi(); }
       if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
       if (String(path).startsWith('defaultSource')) seedMusicSource();
