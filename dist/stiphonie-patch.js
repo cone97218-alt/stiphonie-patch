@@ -33,6 +33,7 @@
       staggerMs: 8,                           // 相邻柱子错开的时间
       readyDot: true,
       playedLine: true,
+      color: '',                              // 空 = 跟主题（插件的 --sttts-quote），填了就固定这个颜色
     },
     quotes: {
       enabled: true,                          // 保住原文的引号样式
@@ -84,7 +85,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.8.3';
+  const VERSION = '1.9.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -139,6 +140,8 @@
 }
 #chat#chat [data-sttts-state="ready"]{background:none}
 #chat#chat [data-sttts-state="played"]{background:none}
+${w.color ? `#chat#chat [data-sttts-bar]{background:${w.color}}
+#chat#chat [data-sttts-wave]::after{background:${w.color}}` : ''}
 ${w.readyDot ? `#chat#chat [data-sttts-state="ready"] [data-sttts-wave]::after{
   content:'';position:absolute;left:50%;top:calc(100% + ${raw(slack)});
   width:${raw(dotW)};height:${raw(dotW)};margin-left:${raw(-dotW / 2)};
@@ -1212,6 +1215,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'外观', path:'waves.staggerMs', label:'错峰', type:'range', min:0, max:40, step:2, unit:'ms'},
     {tab:'外观', path:'waves.readyDot', label:'就绪圆点', type:'switch'},
     {tab:'外观', path:'waves.playedLine', label:'播过标记', type:'switch'},
+    {tab:'外观', path:'waves.color', label:'颜色', type:'color'},
     {tab:'文本', path:'quotes.enabled', label:'保留原文引号', type:'switch'},
     {tab:'文本', path:'quotes.keepCurly', label:'弯引号也保留', type:'switch'},
     {tab:'文本', path:'bilingual.enabled', label:'双语处理', type:'switch'},
@@ -1359,6 +1363,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 .stipn-row input[type=checkbox]:checked{background:#4c9aff}
 .stipn-row input[type=checkbox]:checked::after{transform:translateX(16px)}
 .stipn-row input[type=range]{flex:0 0 120px;accent-color:#4c9aff}
+.stipn-row input[type=color]{flex:0 0 34px;width:34px;height:24px;padding:0;border:1px solid var(--stipn-line,rgba(255,255,255,.14));border-radius:7px;background:none;cursor:pointer;appearance:none;-webkit-appearance:none}
+.stipn-row input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
+.stipn-row input[type=color]::-webkit-color-swatch{border:0;border-radius:5px}
+.stipn-mini{flex:0 0 24px;width:24px;height:24px;line-height:1;border:0;background:none;color:inherit;opacity:.55;font-size:14px;cursor:pointer;padding:0}
+.stipn-mini:hover{opacity:1}
 .stipn-val{flex:0 0 48px;text-align:right;font-variant-numeric:tabular-nums;opacity:.7;font-size:13px}
 .stipn-foot{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--stipn-line,rgba(255,255,255,.14))}
 .stipn-foot button{flex:1;border:1px solid var(--stipn-line,rgba(255,255,255,.14));background:var(--stipn-chip,rgba(255,255,255,.06));color:inherit;font:inherit;font-size:13px;padding:8px;border-radius:9px;cursor:pointer}
@@ -1475,6 +1484,21 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           if (!at) return null;
           if (item.type === 'button') return h('div', {class: 'stipn-row', onClick: () => this.run(item)}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
           const value = this.state[item.path];
+          if (item.type === 'color') {
+            return h('label', {class: 'stipn-row'}, [
+              h('span', {class: 'stipn-name'}, item.label),
+              h('span', {class: 'stipn-val'}, value ? value : '跟主题'),
+              h('input', {
+                type: 'color', value: value || '#7aa2f7',
+                onInput: e => this.set(item, e.target.value),
+                onChange: e => this.set(item, e.target.value),
+              }),
+              h('button', {
+                type: 'button', class: 'stipn-mini', title: '跟主题',
+                onClick: e => { e.preventDefault(); e.stopPropagation(); this.set(item, ''); },
+              }, '↺'),
+            ]);
+          }
           if (item.type === 'range') {
             return h('label', {class: 'stipn-row'}, [
               h('span', {class: 'stipn-name'}, item.label),

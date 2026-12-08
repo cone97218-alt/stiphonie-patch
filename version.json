@@ -1,1 +1,1 @@
-{"version":"1.8.3","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["热更新改成多源并行取、挑版本号最高的那份（raw 与 jsDelivr 不同步时不会拿到旧版）","远端比本地旧会拒绝替换并提示"]}
+{"version":"1.9.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增：外观 → 颜色。默认跟主题（插件的 --sttts-quote），选了就固定用这个颜色（柱子和两个小标记一起变）；↺ 回到跟主题"]}
