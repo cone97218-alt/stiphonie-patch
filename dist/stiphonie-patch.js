@@ -1,4 +1,4 @@
-/* ============================================================================
+﻿/* ============================================================================
  * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
@@ -52,7 +52,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.2.2';
+  const VERSION = '1.2.3';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -519,19 +519,57 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return out;
   }
 
-  /** 手机上没控制台：把抓到的返回贴在页面底部，点一下关掉 */
+  async function copyPlain(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* http 页面没有剪贴板权限 */ }
+    try {
+      const area = doc.createElement('textarea');
+      area.value = text;
+      area.style.cssText = 'position:fixed;left:-9999px;top:0';
+      doc.body.append(area);
+      area.select();
+      const done = doc.execCommand?.('copy');
+      area.remove();
+      return !!done;
+    } catch { return false; }
+  }
+
+  /** 手机上没控制台：把抓到的内容贴在页面底部，带「复制」「关闭」 */
   function showCatch(text) {
     try {
       let box = doc.getElementById('stipn-catch');
       if (!box) {
         box = doc.createElement('div');
         box.id = 'stipn-catch';
-        box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;max-height:42vh;overflow:auto;background:#12121a;color:#e8e8ef;border:1px solid #4a4a5e;border-radius:10px;padding:10px;font:12px/1.5 Consolas,monospace;z-index:2147483000;white-space:pre-wrap;box-shadow:0 8px 30px rgba(0,0,0,.5)';
-        box.title = '点一下关掉';
-        box.addEventListener('click', () => box.remove());
+        box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;max-height:46vh;display:flex;flex-direction:column;background:#12121a;color:#e8e8ef;border:1px solid #4a4a5e;border-radius:10px;padding:10px;z-index:2147483000;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+        const bar = doc.createElement('div');
+        bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font:13px/1.4 system-ui,sans-serif;color:#a9a9bd';
+        const title = doc.createElement('span');
+        title.textContent = '抓到的配音请求 / 返回';
+        const actions = doc.createElement('span');
+        actions.style.cssText = 'display:flex;gap:6px';
+        const copy = doc.createElement('button');
+        copy.type = 'button';
+        copy.textContent = '复制';
+        copy.style.cssText = 'font:13px system-ui;padding:4px 12px;border-radius:8px;border:1px solid #5a5a72;background:#22222e;color:#e8e8ef';
+        copy.addEventListener('click', async () => {
+          const body = box.querySelector('[data-body]')?.textContent || '';
+          copy.textContent = await copyPlain(body) ? '已复制' : '长按选中复制';
+          setTimeout(() => { copy.textContent = '复制'; }, 1600);
+        });
+        const close = doc.createElement('button');
+        close.type = 'button';
+        close.textContent = '关闭';
+        close.style.cssText = copy.style.cssText;
+        close.addEventListener('click', () => box.remove());
+        actions.append(copy, close);
+        bar.append(title, actions);
+        const body = doc.createElement('div');
+        body.setAttribute('data-body', '');
+        body.style.cssText = 'overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.55 Consolas,monospace;-webkit-user-select:text;user-select:text';
+        box.append(bar, body);
         doc.body.append(box);
       }
-      box.textContent = text;
+      box.querySelector('[data-body]').textContent = text;
     } catch { /* 忽略 */ }
   }
 
@@ -563,11 +601,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           response.clone().text().then(text => {
             const answer = readAnswer(text);
             if (!answer.trim()) return;
-            w.__stipnLastVoice = answer;
-            console.info(TAG + ' 配音请求里的【这段正文】\n' + formatBody(body));
-            console.info(TAG + ' 模型返回\n' + answer);
-            say('抓到配音返回：全文在控制台，也存进了 __stipnLastVoice', 'info');
-            showCatch(answer);
+            const story = formatBody(body);
+            const report = '【发给模型的这段正文】\n' + story + '\n\n【模型返回】\n' + answer;
+            w.__stipnLastVoice = report;
+            console.info(TAG + '\n' + report);
+            showCatch(report);
+            say('配音返回已贴在页面底部，点「复制」发我即可', 'info');
           }).catch(() => { /* 读不到就算了 */ });
         }
       } catch { /* 忽略 */ }
