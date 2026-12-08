@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.10';
+  const VERSION = '1.19.11';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1480,19 +1480,62 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * 包一层就能拿到**确切楼层号**，不用猜。
    */
   let lastBlockId = -1, lastBlockAt = 0;
+  const noteBlock = id => {
+    const n = Number(id);
+    if (!Number.isFinite(n) || n < 0) return;
+    lastBlockId = n;
+    lastBlockAt = Date.now();
+  };
+
+  /**
+   * 酒馆的 SillyTavern.getContext() 每调一次都返回**新对象**，所以不能包返回值的某个实例；
+   * 要包 getContext 本身，让每次返回的对象里那个 updateMessageBlock 都换成我们的。
+   * 插件 redrawMessage 里写的是 context().updateMessageBlock(...)，每次调用都会经过这里。
+   */
   function installBlockWatch() {
     try {
-      const c = liveCtx();
-      if (!c || typeof c.updateMessageBlock !== 'function' || c.updateMessageBlock.__stipnWatch) return;
-      const orig = c.updateMessageBlock;
-      const wrapped = function (id, message, ...rest) {
-        lastBlockId = Number(id);
-        lastBlockAt = Date.now();
-        return orig.call(this, id, message, ...rest);
+      const st = top.SillyTavern;
+      if (!st || typeof st.getContext !== 'function') return false;
+      if (st.getContext.__stipnWatch) return true;
+      const orig = st.getContext;
+      const wrapped = function (...args) {
+        const ctx = orig.apply(this, args);
+        try {
+          if (ctx && typeof ctx.updateMessageBlock === 'function' && !ctx.updateMessageBlock.__stipnWatch) {
+            const fn = ctx.updateMessageBlock;
+            const mine = function (id, message, ...rest) {
+              noteBlock(id);
+              return fn.call(this, id, message, ...rest);
+            };
+            mine.__stipnWatch = true;
+            ctx.updateMessageBlock = mine;
+          }
+        } catch { /* 对象冻住就算了 */ }
+        return ctx;
       };
       wrapped.__stipnWatch = true;
-      c.updateMessageBlock = wrapped;
-      log('已接管 updateMessageBlock，能直接拿到写入的楼层号');
+      st.getContext = wrapped;
+      log('已接管 SillyTavern.getContext，能直接拿到写入的楼层号');
+      return true;
+    } catch { return false; }
+  }
+
+  /** 万一 getContext 包不上（对象被冻住）：退一步看 DOM，哪个 .mes 被整个重画了就是哪层 */
+  function installDomWatch() {
+    try {
+      if (installBlockWatch()) return;
+      const chat = doc.getElementById('chat');
+      if (!chat || chat.__stipnBlockWatch) return;
+      chat.__stipnBlockWatch = true;
+      const mo = new MutationObserver(records => {
+        for (const r of records) {
+          const host = r.target?.closest?.('.mes[mesid]') || r.target?.parentElement?.closest?.('.mes[mesid]');
+          if (host) noteBlock(host.getAttribute('mesid'));
+        }
+      });
+      mo.observe(chat, {childList: true, subtree: true});
+      cleanups.push(() => { mo.disconnect(); try { delete chat.__stipnBlockWatch; } catch { /* 忽略 */ } });
+      log('没能接管 getContext，改用 DOM 观察楼层变化');
     } catch { /* 忽略 */ }
   }
   /** 最近这一分钟内插件刚重画过的那层楼（配音写完就在这儿） */
@@ -1594,7 +1637,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         text = text.slice(0, at) + tag + text.slice(at);
         added++;
       }
-      if (job.bgm && !text.includes(job.bgm)) { text = job.bgm + '\n' + text; added++; }
+      // 配乐一律提到最前面：模型把它写在中间、结尾还是根本没写位置，这里统一搬到开头
+      if (job.bgm) {
+        const bgmRe = new RegExp(BGM_TAG.source, 'gi');
+        const stripped = text.replace(bgmRe, '').replace(/^[ \t]+|[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+        const want = job.bgm + (stripped ? '\n' + stripped : '');
+        if (want !== text) { text = want; added++; }
+      }
       extrasTrace.push(`写入：新增 ${added} 个，正文里已有 ${skipped} 个`); appendCatchTrace();
       if (!added) return;
       m.mes = text;
@@ -1818,7 +1867,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
     originalFetch = null;
     installFetchHook();
-    installBlockWatch();
+    installDomWatch();
   }
 
   /** 手动热更新：抓最新脚本就地替换（脚本自己会先 stop 旧版），带 cache-buster 绕开 CDN 缓存 */
@@ -2480,7 +2529,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     watchMenus();
     installHiddenVoice();
     installFetchHook();
-    installBlockWatch();
+    installDomWatch();
     setTimeout(installBlockWatch, 3000);      // 扩展可能比补丁晚加载
     setTimeout(installBlockWatch, 9000);
     const seeded = seedMusicSource(false);
