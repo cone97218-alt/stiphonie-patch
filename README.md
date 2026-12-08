@@ -1,4 +1,4 @@
-﻿# ST-iPhonie 补丁 · stiphonie-patch
+# ST-iPhonie 补丁 · stiphonie-patch
 
 给「小手机」（[ST-iPhonie](https://github.com/hey8v0/ST-iPhonie)）打的几处覆盖式修正，用**酒馆助手（JS-Slash-Runner）脚本**的形式加载，不改插件本体、不会随插件更新失效。
 
@@ -72,6 +72,39 @@ debug:     false
 | ④ 工具按钮 | 把 `[data-sttts-tools]` 搬进 `.extraMesButtons` | 消息楼层 DOM |
 
 ② 必须改代码的原因：插件 `core/protocol.js` 的 `repaired()` 会先把 `「」『』""` 统一成 `“”`，`renderDialogue()` 又硬编码 `'“' + 译文 + '”'`，提示词层面改不动。
+
+## 给插件作者：按楼层查语音（`apiVersion` 5）
+
+`window.stIphonie` 保留原有全部字段，`apiVersion` 由补丁升到 **5**，新增三个只读方法。
+**纯数据**：只读 `context().chat[i].mes`，不碰 DOM、不联网、不合成、不改聊天记录，未加载的历史楼层也查得到。
+
+```js
+const api = window.stIphonie;
+if (api?.apiVersion >= 5) {
+  api.hasFloorVoice(12);                       // true / false，同步
+  api.getVoicedFloors({ from: 0, to: 1999 });  // [12, 15, 31] 升序
+  api.getFloorVoiceState(12);                  // { available: true, cached: false }
+}
+```
+
+- `hasFloorVoice(mesId)`：这一楼会不会被渲染出语音按钮。`is_user` / `is_system` 的楼层永远 `false`；
+  「正文语音」关着、或「隐藏正文点击按钮」开着时，也和页面保持一致地返回 `false`。
+- `getVoicedFloors({from, to})`：批量版本。首次调用会建一次索引（跳过没有标签的楼层），之后走缓存；
+  楼层被编辑/滑动/删除、切换聊天时会自动失效，下次查询重建。
+- `getFloorVoiceState(mesId)`：`cached` 只对**页面上已经渲染过、并且已生成过语音**的楼层为 `true`
+  ——插件没有把「已合成」写进聊天记录，未渲染的楼层无法判断，所以那里一律 `false`（表示未知，不是"没有"）。
+
+**真相来源**：补丁会 `import()` 扩展自己的 `core/protocol.js`，用的是同一个 `parseDialogue()`，
+所以不会出现"接口说有、页面上没打标"。拿不到模块时（改了目录名、CSP 拦截）会退回内置判断，
+控制台会提示一行；`__stiphoniePatch.diagnose()` 的「语音索引」一栏能看到当前用的是哪种。
+
+**变更广播**（可选）：
+```js
+window.addEventListener('st-iphoni:voice-changed', e => e.detail.mesIds);
+```
+
+扩展哪天自己实现了这组接口（`typeof api.hasFloorVoice === 'function'`），补丁会自动让位，用它的。
+
 
 ## 已知限制
 

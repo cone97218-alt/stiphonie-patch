@@ -1,4 +1,4 @@
-﻿/* ============================================================================
+/* ============================================================================
  * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
@@ -50,12 +50,14 @@
     // 「回复后单独配音」时，让 *…* 包住的心声也能拿到标签
     // （插件那条规则里写死了“心理描写和没说出口的话都不要”，这里在请求发出前把那半句改掉）
     voice: { includeInner: true },
+    // 给目录/楼层管理类插件用的只读接口（window.stIphonie 升到 apiVersion 5）
+    publicApi: true,
     debug: false,
   };
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.2.6';
+  const VERSION = '1.3.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -70,6 +72,8 @@
   })();
   const doc = top.document;
   const ctx = (() => { try { return top.SillyTavern?.getContext?.() || null; } catch { return null; } })();
+  /** 每次都现取：酒馆切换聊天时会换掉 chat 数组，缓存的那个会过期 */
+  const liveCtx = () => { try { return top.SillyTavern?.getContext?.() || null; } catch { return null; } };
   const log = (...a) => { if (OPTIONS.debug) console.info(TAG, ...a); };
 
   const num = x => +Number(x).toFixed(2);
@@ -455,6 +459,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       引号与双语: OPTIONS.quotes.enabled || OPTIONS.bilingual.enabled,
       菜单屏蔽: OPTIONS.tools.enabled && OPTIONS.tools.hideDrawInMenu,
       打开的菜单: doc.querySelectorAll('.sttts-context-menu').length,
+      语音索引: proto ? '扩展自己的 protocol.js' : '内置简化判断',
+      有语音的楼层: getVoicedFloors().length,
     };
     console.info(TAG + ' 自检', info);
     if (top.toastr) top.toastr.info('v' + VERSION + ' · 楼层 ' + info.楼层数 + ' · 按钮 ' + info.插件工具按钮 + ' · 已搬 ' + info.已搬进更多, '小手机补丁', { timeOut: 8000 });
@@ -466,8 +472,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * ------------------------------------------------------------------ */
   function pass() {
     if (!doc.querySelector('#chat')) return;
+    if (OPTIONS.publicApi !== false) installPublicApi();      // 扩展重新启用后会把它换回普通对象，这里补回来
     for (const mes of doc.querySelectorAll('#chat .mes[mesid]')) {
-      try { placeTool(mes); keepOriginal(mes); fixQuotes(mes); fixBilingual(mes); } catch (e) { log('处理出错', e); }
+      try {
+        placeTool(mes); keepOriginal(mes); fixQuotes(mes); fixBilingual(mes);
+        const id = Number(mes.getAttribute('mesid'));
+        if (Number.isFinite(id) && mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
+      } catch (e) { log('处理出错', e); }
     }
     sweepMenus();
   }
@@ -496,6 +507,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       try { es.on(type, fn); cleanups.push(() => es.removeListener(type, fn)); } catch { /* 忽略 */ }
     };
     for (const name of ['MESSAGE_RECEIVED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_UPDATED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'CHAT_CHANGED', 'MORE_MESSAGES_LOADED']) on(name, queue);
+    // 楼层语音索引的失效时机（只置脏，下次查询时重建）
+    for (const name of ['MESSAGE_RECEIVED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'CHAT_CHANGED']) {
+      on(name, id => { if (OPTIONS.publicApi !== false) markVoiceDirty(id); });
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -653,6 +668,195 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     w.fetch = wrapped;
   }
 
+  /* ------------------------------------------------------------------ *
+   * ⑥ 公开接口：按楼层查语音（给目录/楼层管理类插件用）
+   *    纯数据：只读 context().chat[...].mes，不碰 DOM、不联网、不合成、不改记录。
+   *    真相来源：动态 import 扩展自己的 core/protocol.js（同一份模块、同一个
+   *    parseDialogue），所以“接口说有 / 渲染没打标”这种分叉不会出现。
+   * ------------------------------------------------------------------ */
+  const VOICE_EVENT = 'st-iphoni:voice-changed';
+  const VOICE_EVENT_ALT = 'st-iphonie:voice-changed';
+  const DEFAULT_FMT = '“{译文}”<tts>{角色}|{情绪}|{文本}</tts>';
+  let proto = null;                 // 扩展的 core/protocol.js
+  let voiceIndex = null;            // Map<mesId, true>
+  let indexDirty = true;
+  const readyFloors = new Set();    // 页面上已经出现“已生成/播放中/播完”的楼层（只用于 cached）
+
+  function ttsSettings() {
+    try { return liveCtx()?.extensionSettings?.stTtsDialogue || null; } catch { return null; }
+  }
+
+  /** 和扩展一致：语音关着、或正文的声波被隐藏时，楼层不会有语音标记 */
+  function voicesOn() {
+    const s = ttsSettings();
+    if (!s) return false;
+    return s.general?.voiceEnabled !== false && s.general?.hideStoryWaves !== true;
+  }
+
+  function formatsNow() {
+    const s = ttsSettings(), list = [];
+    if (s?.presets?.length) {
+      if (proto?.knownFormats) { try { return proto.knownFormats(s); } catch { /* 退回自己拼 */ } }
+      const active = s.presets.find(p => p.id === s.activePreset);
+      if (active?.format) list.push(active.format);
+      for (const p of s.presets) if (p?.format) list.push(p.format);
+    }
+    list.push(DEFAULT_FMT);
+    return [...new Set(list)];
+  }
+
+  /** 内置的简化判断：扩展模块拿不到时用（规则与 parseDialogue 对齐） */
+  function fallbackLines(text) {
+    const body = String(text).replace(/```[\s\S]*?(?:```|$)/g, ' ');
+    for (const m of body.matchAll(/<(?:i-tts|tts)(?=[\s>])[^<>]*>([^<]{1,6000}?)<\/(?:i-tts|tts)\s*>/gi)) {
+      const parts = m[1].replaceAll('｜', '|').split('|');
+      if (parts.length < 2 || parts.length > 3) continue;
+      const role = parts[0].trim(), said = parts[parts.length - 1].trim();
+      if (!role || !said || role.length > 100) continue;
+      if (/^\{\{?\s*(?:角色|角色名|role|speaker|char)\s*\}?\}$/iu.test(role)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  function textHasVoice(text) {
+    if (typeof text !== 'string' || !text || !/<(?:i-tts|tts)(?=[\s>])/i.test(text)) return false;
+    if (proto?.parseDialogue) {
+      for (const format of formatsNow()) {
+        try { if (proto.parseDialogue(text, format).length) return true; } catch { /* 这个格式不认，换下一个 */ }
+      }
+      return false;
+    }
+    return fallbackLines(text);
+  }
+
+  const messageText = m => {
+    const t = m?.extra?.display_text ?? m?.mes;
+    return typeof t === 'string' ? t : '';
+  };
+
+  /** 这一楼会不会被 decorate() 打上 [data-sttts-line]（与扩展同一判断） */
+  const plannedVoice = m => !!m && !m.is_user && !m.is_system && textHasVoice(messageText(m));
+
+  function hasFloorVoice(mesId) {
+    try {
+      const n = Number(mesId);
+      if (!Number.isFinite(n) || n < 0) return false;
+      if (!voicesOn()) return false;
+      const chat = liveCtx()?.chat;
+      if (!Array.isArray(chat) || n >= chat.length) return false;
+      return plannedVoice(chat[n]);
+    } catch { return false; }
+  }
+
+  function broadcast(ids) {
+    if (!ids.length) return;
+    for (const name of [VOICE_EVENT, VOICE_EVENT_ALT]) {
+      try { top.dispatchEvent(new top.CustomEvent(name, { detail: { mesIds: ids } })); } catch { /* 忽略 */ }
+    }
+  }
+
+  function buildVoiceIndex() {
+    const chat = Array.isArray(liveCtx()?.chat) ? liveCtx().chat : [];
+    const next = new Map();
+    if (voicesOn()) for (let i = 0; i < chat.length; i++) if (plannedVoice(chat[i])) next.set(i, true);
+    const before = voiceIndex;
+    voiceIndex = next;
+    indexDirty = false;
+    if (before) {
+      const changed = [];
+      for (const id of next.keys()) if (!before.has(id)) changed.push(id);
+      for (const id of before.keys()) if (!next.has(id)) changed.push(id);
+      broadcast(changed);
+    }
+    return voiceIndex;
+  }
+
+  function markVoiceDirty(mesId) {
+    indexDirty = true;
+    const n = Number(mesId);
+    broadcast(Number.isFinite(n) && n >= 0 ? [n] : []);
+  }
+
+  function getVoicedFloors(options) {
+    try {
+      if (!voicesOn()) return [];
+      if (indexDirty || !voiceIndex) buildVoiceIndex();
+      let from = -Infinity, to = Infinity;
+      if (options && typeof options === 'object') {
+        const a = Number(options.from), b = Number(options.to);
+        if (Number.isFinite(a)) from = a;
+        if (Number.isFinite(b)) to = b;
+      }
+      return [...voiceIndex.keys()].filter(n => n >= from && n <= to).sort((x, y) => x - y);
+    } catch { return []; }
+  }
+
+  function getFloorVoiceState(mesId) {
+    const n = Number(mesId);
+    const available = hasFloorVoice(n);
+    return { available, cached: available && readyFloors.has(n) };
+  }
+
+  /* 往 window.stIphonie 上挂兼容层：原有字段全部保留，apiVersion 升到 5 */
+  function wrapPublicApi(raw) {
+    if (!raw || typeof raw !== 'object') return raw;
+    if (raw.__stipnPublicV5) return raw;
+    if (typeof raw.hasFloorVoice === 'function') return raw;   // 扩展哪天自己实现了 v5：用它的，不抢
+    const api = {
+      ...raw,
+      apiVersion: Math.max(5, Number(raw.apiVersion) || 0),
+      hasFloorVoice,
+      getVoicedFloors,
+      getFloorVoiceState,
+    };
+    try { Object.defineProperty(api, '__stipnPublicV5', { value: true, enumerable: false }); } catch { /* 忽略 */ }
+    try { Object.defineProperty(api, '__stipnRaw', { value: raw, enumerable: false }); } catch { /* 忽略 */ }
+    return Object.freeze(api);
+  }
+
+  let rawApi = null;
+  function installPublicApi() {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(top, 'stIphonie');
+      if (desc?.get) return;                       // 已经是我们的兼容层
+      if (desc && 'value' in desc) rawApi = desc.value;
+      Object.defineProperty(top, 'stIphonie', {
+        configurable: true,                        // 扩展停用时 delete 不会报错
+        enumerable: true,
+        get() { return rawApi ? wrapPublicApi(rawApi) : undefined; },
+        set(value) { rawApi = value; },
+      });
+    } catch { /* 装不上就算了，不影响其它功能 */ }
+  }
+
+  function findExtensionBase() {
+    try {
+      const folders = [...(top.__stIphonieCopies || [])];
+      for (const link of doc.querySelectorAll('link[rel="stylesheet"], link')) {
+        const href = link.getAttribute('href') || '';
+        const m = /^(.+\/)([^/]+)\/style\.css(?:[?#].*)?$/i.exec(href);
+        if (!m) continue;
+        if (/iphonie/i.test(m[2]) || folders.includes(m[2])) return new URL(m[1] + m[2] + '/', top.location.href).href;
+      }
+      const frame = doc.querySelector('#sttts-panel iframe');
+      if (frame?.src) return new URL(frame.src).href.replace(/ui\/index\.html.*$/, '');
+    } catch { /* 忽略 */ }
+    return '';
+  }
+
+  async function loadProtocol() {
+    try {
+      const base = findExtensionBase();
+      if (!base) return;
+      proto = await import(base + 'core/protocol.js');
+      indexDirty = true;
+      log('公开接口已接上扩展的解析器：', base);
+    } catch (error) {
+      console.warn(TAG, '拿不到扩展的解析器，hasFloorVoice 退回内置判断（结果基本一致，但极端写法可能不同）', error?.message || error);
+    }
+  }
+
   function observe() {
     const chat = doc.querySelector('#chat');
     if (!chat) return false;
@@ -688,6 +892,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     watchMenus();
     captureVoice();
     installFormatter();
+    if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     let tries = 0;
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
@@ -722,7 +927,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes, hasFloorVoice, getVoicedFloors, getFloorVoiceState, protoReady: () => !!proto };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

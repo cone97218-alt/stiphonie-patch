@@ -1,12 +1,11 @@
 ﻿{
-  "version": "1.2.6",
+  "version": "1.3.0",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
-    "单独配音：规则改成“引号或直角引号里的台词 + *…* 包住的心声”，带星号的心里话也会有标签",
-    "正文原样显示（含括号译文），波跟在后面",
-    "菜单里屏蔽「生图 / 配图」",
-    "声波 65%，播放时平滑跟随音量"
+    "新增公开接口（apiVersion 5）：hasFloorVoice / getVoicedFloors / getFloorVoiceState，纯数据、不依赖 DOM",
+    "单独配音：规则改为含直角引号与 *…* 心声",
+    "正文原样显示，波跟在后面；菜单里屏蔽「生图 / 配图」；声波 65% 平滑跟随"
   ]
 }
