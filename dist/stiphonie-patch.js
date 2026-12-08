@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.18.2';
+  const VERSION = '1.19.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -443,6 +443,60 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   const SPAN_OK = /<span[^>]*sttts/i;
   const BARE_TAG = /span class="sttts-/i;
 
+  /** 从那段坏文本的属性里取出可见文字（和 buildChip 用的同一套规则） */
+  function chipLabel(attrs) {
+    const aria = /aria-label="([^"]*)"/.exec(attrs)?.[1] || '';
+    let label = '';
+    if (aria) {
+      const at = attrs.lastIndexOf('aria-label="' + aria + '"');
+      label = attrs.slice(at + ('aria-label="' + aria + '"').length);
+    }
+    if (!label.trim()) label = attrs.split('"').pop() || '';
+    return label.replace(/\/button[\s\S]*$/, '').replace(/^[\s"<>]+/, '').replace(/[\s"<>]+$/, '');
+  }
+
+  const BARE_CHIP = /span class="sttts-(sound|bgm)"([\s\S]*?)\/button\s*\/span/g;
+
+  /** 把一段文字里的坏标签还原成插件认识的标签（<sfx> / <ambience> / <bgm>） */
+  function fixSourceText(text) {
+    let changed = 0;
+    const out = String(text ?? '').replace(BARE_CHIP, (all, kind, attrs) => {
+      const label = chipLabel(attrs);
+      if (!label) return all;
+      changed++;
+      if (kind === 'bgm') return '<bgm>' + label.replace(/^♪\s*/, '') + '</bgm>';
+      const k = (/data-sttts-kind="([^"]*)"/.exec(attrs) || [])[1] || 'sfx';
+      return k === 'ambience' ? '<ambience>' + label + '</ambience>' : '<sfx>' + label + '</sfx>';
+    });
+    return {out, changed};
+  }
+
+  /** 连正文一起修：mes 和 extra.display_text 都看一遍 */
+  function fixSourceTags() {
+    const ctx2 = liveCtx();
+    const chat = Array.isArray(ctx2?.chat) ? ctx2.chat : [];
+    let floors = 0, total = 0;
+    for (const m of chat) {
+      if (!m || typeof m.mes !== 'string') continue;
+      let touched = false;
+      const mes = fixSourceText(m.mes);
+      if (mes.changed) { m.mes = mes.out; touched = true; total += mes.changed; }
+      if (m.extra && typeof m.extra.display_text === 'string') {
+        const extra = fixSourceText(m.extra.display_text);
+        if (extra.changed) { m.extra.display_text = extra.out; touched = true; total += extra.changed; }
+      }
+      if (touched) floors++;
+    }
+    if (total) {
+      try { Promise.resolve(ctx2?.saveChat?.()).catch(() => {}); } catch { /* 忽略 */ }
+      needsFull = true; pass(true);
+    }
+    try {
+      top.toastr?.info?.(total ? '修好了 ' + total + ' 处（' + floors + ' 层楼）' : '正文里没找到坏标签', '小手机·补丁', {timeOut: 6000});
+    } catch { /* 忽略 */ }
+    return total;
+  }
+
   function installStageProbe() {
     const mf = ctx?.messageFormatter, stages = mf?.stage;
     if (!mf?.addHook || !stages) return;
@@ -519,7 +573,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       lines.push('第 ' + id + ' 楼：' + (bare ? 'DOM 里已经是纯文本' : 'DOM 正常')
         + '（正常按钮 ' + chips + ' 个）'
         + (where ? '\n  坏文字所在容器：' + where : '')
-        + '\n  消息原文：有标签=' + (srcTag ? '是' : '否') + ' 已变纯文本=' + (srcBare ? '是' : '否')
+        + '\n  消息原文 mes：有标签=' + (srcTag ? '是' : '否') + ' 已变纯文本=' + (srcBare ? '是' : '否')
+        + (() => {
+            const d = liveCtx()?.chat?.[id]?.extra?.display_text;
+            if (typeof d !== 'string' || !d) return '\n  display_text：没有';
+            return '\n  display_text：有（长度 ' + d.length + '）已变纯文本=' + (BARE_TAG.test(d) ? '是' : '否');
+          })()
         + (rows.length ? '\n' + rows.join('\n') : '\n  （没有阶段记录：这层可能是缓存重画的）')
         + (domSpan ? '\n  DOM 里还有 sttts 标签' : '')
         + (bare && at >= 0 ? '\n  片段：…' + text.slice(Math.max(0, at - 40), at + 200) + '…' : ''));
@@ -1361,6 +1420,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'其他', path:'repairTags', label:'修复被吃掉的标签', type:'switch', hint:'有的美化卡会把渲染结果里的 < > 删掉；开了就把那些按钮按原样重建回来'},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求的正文和模型返回贴到页面底部，排错用"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
+    {tab:'其他', action:'fixsource', label:'修复正文里的坏标签', type:'button', hint:'把正文（含 display_text）里那段没有尖括号的坏文本还原成真正的 <sfx>/<ambience>/<bgm> 标签，治本'},
     {tab:'其他', action:'stages', label:'渲染探针', type:'button', hint:'看出问题的楼层在格式化各阶段分别是什么样，用来定位是谁把标签吃成纯文本'},
     {tab:'其他', action:'probe', label:'看看坏掉的文字', type:'button', hint:'把楼层里像“标签残留”的文字抓出来贴到底部，复制发给作者就能定位'},
     {tab:'其他', action:'repair', label:'立即修复一遍', type:'button', hint:"把整本聊天的楼层过一遍，重建被吃掉的标签，并告诉你修好了几处"},
@@ -1624,6 +1684,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           afterPanelChange(item.path);
         },
         run(item) {
+          if (item.action === 'fixsource') { fixSourceTags(); return; }
           if (item.action === 'stages') { probeStagesReport(); return; }
           if (item.action === 'probe') { probeLeaks(); return; }
           if (item.action === 'repair') {
