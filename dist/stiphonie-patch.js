@@ -71,7 +71,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.15.0';
+  const VERSION = '1.16.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -729,7 +729,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (voicing && wantExtras) {
         // 只在这一次配音请求上补「音效 / 配乐」两段规则
         try {
-          const rules = extrasRules(await soundNameList());
+          const rules = extrasRules(await soundNames());
           const body = rules ? injectExtras(init.body, rules) : null;
           if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
         } catch { /* 补不上就按原样发 */ }
@@ -778,11 +778,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   const normText = v => String(v ?? '').replace(/[“”「」『』"'\s]/g, '').replace(/[。！？!?…~～，,、.]+$/g, '');
 
-  /** 自带音效包的名字（只取一次，缓存在 localStorage；拿不到就不列名单） */
-  async function soundNameList() {
-    if (packNames) return packNames;
+  /** 自带音效包的名字，按插件要的形状分成 {sfx, ambience}（只取一次，缓存在 localStorage） */
+  async function soundNames() {
+    if (packNames && !Array.isArray(packNames)) return packNames;
     try {
-      const cached = top.localStorage.getItem('stipn.soundNames');
+      const cached = top.localStorage.getItem('stipn.soundNames2');
       if (cached) { packNames = JSON.parse(cached); return packNames; }
     } catch { /* 无痕模式 */ }
     try {
@@ -791,28 +791,65 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const res = await (originalFetch || top.fetch).call(top, new URL('sounds/pack.json', base).href);
       const json = await res.json();
       const rows = Array.isArray(json) ? json : json?.files || json?.rows || [];
-      packNames = [...new Set(rows.map(r => r?.name).filter(Boolean))];
-      try { top.localStorage.setItem('stipn.soundNames', JSON.stringify(packNames)); } catch { /* 忽略 */ }
-      return packNames;
+      const out = {sfx: [], ambience: []};
+      for (const r of rows) {
+        const name = r?.name;
+        if (!name) continue;
+        const kind = r?.type === 'ambience' ? 'ambience' : 'sfx';
+        if (!out[kind].includes(name)) out[kind].push(name);
+      }
+      packNames = out;
+      try { top.localStorage.setItem('stipn.soundNames2', JSON.stringify(out)); } catch { /* 忽略 */ }
+      return out;
     } catch { return null; }
   }
 
-  /** 内置规则（面板里那一栏留空时用；{{名单}} 会换成自带音效包的名字） */
+  /** 插件自己的规则模块（core/sounds.js、core/music.js）：规则文字直接用它生成的，不自己另写一套 */
+  let soundMod = null, musicMod = null;   // 插件自己的规则模块
+  async function loadCoreRules() {
+    const base = findExtensionBase();
+    if (!base) return;
+    const [s, m] = await Promise.allSettled([import(base + 'core/sounds.js'), import(base + 'core/music.js')]);
+    if (s.status === 'fulfilled') soundMod = s.value;
+    if (m.status === 'fulfilled') musicMod = m.value;
+    if (soundMod?.soundRule || musicMod?.bgmRule) log('已接上插件的音效/配乐规则');
+  }
+
+  /** 只在拿不到插件模块时用的兜底（尽量贴近插件原文） */
   const SOUND_RULE_TEXT = [
-    '【音效】',
-    '一行一句：先写这句声音所在处的那句正文原话（一字不差、不加引号），紧接着写标签。',
-    '· 换场景/环境：<ambience>名字</ambience>（一直循环到下一个；要停写 <ambience>停</ambience>）',
-    '· 一句话里发出的声音：<sfx>名字</sfx>，要分轻重就写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>',
-    '· 名字尽量从这份名单里挑（挑不到也可以自己写个短的）：{{名单}}',
+    '【音效】正文里可以加氛围音和音效的标签，插件会播放对应的声音，标签本身不显示：',
+    '· 氛围音：场景开始或换场景时，在那段开头写 <ambience>名字</ambience>，会一直循环到下一个氛围音；场景安静下来写 <ambience>停</ambience>。',
+    '· 音效：紧跟在发出声音的那句话后面写 <sfx>名字</sfx>，力度明显时写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>。',
+    '· 一条回复一般 0～4 个，不要每句都加；不要写进台词标签里面。',
+    '· 名字从下面的列表里选：{{名单}}',
   ].join('\n');
   const BGM_RULE_TEXT = [
-    '【配乐】',
-    '另起一行只写一个标签：<bgm>歌名 - 歌手</bgm>，歌名和歌手按原文写。场景和情绪没变、或者不确定歌名，就整节不写。',
+    '在正文最开头单独一行写 <bgm>歌名 - 歌手</bgm>，歌名和歌手写原文（方便搜到）。场景和情绪没变时不写，继续放上一首。',
   ].join('\n');
+  const flattenNames = names => names
+    ? [...(names.ambience || []), ...(names.sfx || [])].slice(0, 160).join('、')
+    : '雨夜、敲门、脚步、翻书、心跳';
   const fillRule = (custom, fallback, names) => {
     const text = String(custom ?? '').trim() || fallback;
-    return text.replaceAll('{{名单}}', names?.length ? names.slice(0, 140).join('、') : '雨夜、敲门、脚步、翻书、心跳');
+    return text.replaceAll('{{名单}}', flattenNames(names));
   };
+
+  /** 用插件自己的规则文字（拿不到模块才退回内置文案） */
+  function pluginSoundRule(names) {
+    try {
+      const text = soundMod?.soundRule?.({names: names || {sfx: [], ambience: []}, generate: false, now: ''});
+      if (text) return text;
+    } catch { /* 忽略 */ }
+    return fillRule('', SOUND_RULE_TEXT, names);
+  }
+  function pluginBgmRule(s) {
+    try {
+      const user = String(liveCtx()?.name1 || '我');
+      const text = musicMod?.bgmRule?.(s.music, {prompts: s.promptRules || {}, recent: [], library: [], user});
+      if (text) return text;
+    } catch { /* 忽略 */ }
+    return fillRule('', BGM_RULE_TEXT, null);
+  }
 
   /** 这次配音要额外写给模型的两段规则（跟着插件里的开关：正文音效 / 背景音乐） */
   function extrasRules(names) {
@@ -823,9 +860,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const wantBgm = OPTIONS.voiceExtras?.bgm !== false && s.music?.bgm && s.music.bgm !== 'off' && !/<bgm\b/i.test(body);
     if (!wantSounds && !wantBgm) return '';
     const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
-    if (wantSounds) out.push('', fillRule(OPTIONS.voiceExtras?.soundsRule, SOUND_RULE_TEXT, names));
-    if (wantBgm) out.push('', fillRule(OPTIONS.voiceExtras?.bgmRule, BGM_RULE_TEXT, names));
-    return out.join('\n');
+    if (wantSounds) {
+      const extra = String(OPTIONS.voiceExtras?.soundsRule || '').trim();
+      out.push('', pluginSoundRule(names), extra ? '\n' + extra : '');
+    }
+    if (wantBgm) {
+      const extra = String(OPTIONS.voiceExtras?.bgmRule || '').trim();
+      out.push('', pluginBgmRule(s), extra ? '\n' + extra : '');
+    }
+    return out.filter(Boolean).join('\n');
   }
 
   /* ------------------------------------------------------------------ *
@@ -1101,8 +1144,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'注入', path:'voiceExtras.bgm', label:'配音时补配乐', type:'switch', need:'bgm', hint:'手动配音那一次请求里加配乐规则，写回的 <bgm> 放正文最前面'},
     {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
-    {tab:'注入', path:'voiceExtras.soundsRule', label:'音效规则（留空用内置）', type:'text', rows:6, placeholder:SOUND_RULE_TEXT, hint:'配音那一次请求里补的音效规则，留空就用内置；可以用 {{名单}} 占位符代表自带音效包的名字'},
-    {tab:'注入', path:'voiceExtras.bgmRule', label:'配乐规则（留空用内置）', type:'text', rows:4, placeholder:BGM_RULE_TEXT, hint:'配音那一次请求里补的配乐规则，留空就用内置'},
+    {tab:'注入', path:'voiceExtras.soundsRule', label:'音效附加说明（可空）', type:'text', rows:4, placeholder:'留空就行。主规则用的是插件自己的（设置 → 预设 → 系统提示词 → 音效提示词），这里只往里追加几句', hint:'追加在插件音效规则后面的说明；主规则请去插件的系统提示词里改'},
+    {tab:'注入', path:'voiceExtras.bgmRule', label:'配乐附加说明（可空）', type:'text', rows:3, placeholder:'留空就行。主规则用的是插件自己的（设置 → 音乐 → 配乐规则），这里只往里追加几句', hint:'追加在插件配乐规则后面的说明；主规则请去插件的音乐设置里改'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加 GD 音乐台（网易云 + JOOX），刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加 GD 音乐台', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
@@ -1827,6 +1870,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     seedMusicSource();
     setTimeout(seedMusicSource, 4000);        // 插件设置可能还没加载好，再试一次
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
+    loadCoreRules();
     mountWand();
     let tries = 0;
     const boot = () => {
