@@ -1,0 +1,353 @@
+/* ============================================================================
+ * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
+ * ----------------------------------------------------------------------------
+ * 只做“覆盖式修正”，不替换插件里的任何函数：
+ *
+ *   ① 声波外观     缩小到 65%，播放时平滑追着真实音量起伏（原来的功能）
+ *   ② 引号保留     原文用「」『』""，正文里就还显示「」『』""，不再被统一成 “”
+ *   ③ 双语去重     「外语（中文）」的对白，不再显示成「中文（中文）」
+ *   ④ 工具按钮     把每层楼右侧的“小手机工具”收进酒馆原生的「⋯ 更多」菜单里
+ *
+ * 用法：酒馆 → 扩展 → 酒馆助手 →「脚本」→ + 脚本 → 整段粘进来 → 保存 → 刷新页面。
+ * 不想要某一项：把它在 OPTIONS 里关掉即可；整套停用就直接停用脚本。
+ *
+ * 为什么 ②③ 必须改代码而不是只改提示词：
+ *   · 插件的 renderDialogue() 把译文写死成 “译文”（core/protocol.js:120），
+ *     parseDialogue() 还会先把「」『』统一成 “”（同文件 34 行的 repaired()）。
+ *     —— 所以提示词怎么写都改不了显示，只能在渲染后的 DOM 上还原。
+ *   · 双语重复则是两头都做：提示词加一条明确规则（根治），DOM 再兜一次底。
+ * ========================================================================== */
+{
+  // ============================ 开关表 ============================
+  const OPTIONS = {
+    waves: {
+      enabled: true,
+      scale: 0.65,                            // 图标倍率，1 = 原样
+      smoothMs: 120,                          // 播放时柱子“追”音量的时间
+      easing: 'cubic-bezier(.33,0,.15,1)',
+      staggerMs: 8,                           // 相邻柱子错开的时间
+      readyDot: true,
+      playedLine: true,
+    },
+    quotes: {
+      enabled: true,                          // 保住原文的引号样式
+      keepCurly: true,                        // 原文就是 “” 时保持不动
+    },
+    bilingual: {
+      enabled: true,
+      dedupeParen: true,                      // 去掉「中文（中文）」里重复的括号
+    },
+    tools: {
+      enabled: true,                          // 把工具按钮收进「⋯ 更多」
+      iconScale: 0.8,                         // 收进去以后图标缩小一点
+    },
+    debug: false,
+  };
+  // ================================================================
+
+  const TAG = '[小手机·补丁]';
+  const VERSION = '1.0.0';
+  const CSS_ID = 'stipn-patch-css';
+
+  // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
+  const top = (() => {
+    try {
+      if (window.parent && window.parent !== window) {
+        const p = window.parent;
+        if (p.SillyTavern || p.document?.getElementById?.('chat')) return p;
+      }
+    } catch { /* 跨域就用自己这层 */ }
+    return window;
+  })();
+  const doc = top.document;
+  const ctx = (() => { try { return top.SillyTavern?.getContext?.() || null; } catch { return null; } })();
+  const log = (...a) => { if (OPTIONS.debug) console.info(TAG, ...a); };
+
+  const num = x => +Number(x).toFixed(2);
+  const px = x => num(x * OPTIONS.waves.scale) + 'px';
+  const raw = x => num(x) + 'px';
+
+  /* ------------------------------------------------------------------ *
+   * ① 声波外观（CSS）
+   * ------------------------------------------------------------------ */
+  function wavesCSS() {
+    const w = OPTIONS.waves;
+    const gap = num(3 * w.scale), barW = num(2.5 * w.scale);
+    const waveW = num(5 * barW + 4 * gap);
+    const heights = [9, 15, 20, 13, 7].map(h => px(h));
+    const delay = i => num(i * w.staggerMs) + 'ms';
+    const dotW = num(4 * w.scale);
+    const lineW = num(16 * w.scale), lineH = Math.max(0.9, num(2 * w.scale));
+    const slack = num(Math.max(0.5, 0.9 * w.scale));
+
+    return `
+/* ===== ① 正文声波：${Math.round(w.scale * 100)}% 大小 + 平滑起伏 ===== */
+#chat#chat [data-sttts-wave]{width:${waveW}px;height:${px(20)};gap:${gap}px;position:relative}
+#chat#chat [data-sttts-bar]{
+  flex:0 0 ${barW}px;width:${barW}px;border-radius:99px;
+  transition:transform ${Math.max(0, Number(w.smoothMs) || 0)}ms ${w.easing};
+  transition-delay:${delay(0)};
+}
+#chat#chat [data-sttts-state="playing"] [data-sttts-bar]{will-change:transform}
+#chat#chat [data-sttts-bar]:nth-child(1){height:${heights[0]};transition-delay:${delay(0)}}
+#chat#chat [data-sttts-bar]:nth-child(2){height:${heights[1]};transition-delay:${delay(1)}}
+#chat#chat [data-sttts-bar]:nth-child(3){height:${heights[2]};transition-delay:${delay(2)}}
+#chat#chat [data-sttts-bar]:nth-child(4){height:${heights[3]};transition-delay:${delay(3)}}
+#chat#chat [data-sttts-bar]:nth-child(5){height:${heights[4]};transition-delay:${delay(4)}}
+#chat#chat [data-sttts-state="unbound"] [data-sttts-bar]{
+  height:${px(3)}!important;flex-basis:${px(3)};width:${px(3)};border-radius:50%;
+}
+#chat#chat [data-sttts-state="ready"]{background:none}
+#chat#chat [data-sttts-state="played"]{background:none}
+${w.readyDot ? `#chat#chat [data-sttts-state="ready"] [data-sttts-wave]::after{
+  content:'';position:absolute;left:50%;top:calc(100% + ${raw(slack)});
+  width:${raw(dotW)};height:${raw(dotW)};margin-left:${raw(-dotW / 2)};
+  border-radius:50%;background:currentColor;pointer-events:none;
+}` : ''}
+${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::after{
+  content:'';position:absolute;left:50%;top:calc(100% + ${raw(slack)});
+  width:${raw(lineW)};height:${raw(lineH)};margin-left:${raw(-lineW / 2)};
+  border-radius:1px;background:currentColor;pointer-events:none;
+}` : ''}
+@media (prefers-reduced-motion: reduce){
+  #chat#chat [data-sttts-bar]{transition:none!important}
+}
+`;
+  }
+
+  /* ④ 收进「更多」以后，图标按原生尺寸缩一点 */
+  function toolsCSS() {
+    if (!OPTIONS.tools.enabled) return '';
+    const size = Math.round(20 * OPTIONS.tools.iconScale);
+    return `
+/* ===== ④ 小手机工具：放进酒馆的「⋯ 更多」里 ===== */
+#chat#chat .mes_buttons .stipn-in-extra{
+  width:auto;height:auto;min-height:0;margin:0;padding:2px;background:none;border:0;
+  color:inherit;display:inline-flex;align-items:center;justify-content:center;
+}
+#chat#chat .mes_buttons .stipn-in-extra>svg{
+  width:${size}px!important;height:${size}px!important;min-width:${size}px!important;
+}
+`;
+  }
+
+  function injectCSS() {
+    let style = doc.getElementById(CSS_ID);
+    if (!style) {
+      style = doc.createElement('style');
+      style.id = CSS_ID;
+      doc.head.appendChild(style);
+    }
+    style.textContent = (OPTIONS.waves.enabled ? wavesCSS() : '') + toolsCSS();
+  }
+
+  function removeCSS() { doc.getElementById(CSS_ID)?.remove(); }
+
+  /* ------------------------------------------------------------------ *
+   * 取这一层的原始正文（和插件渲染时读的是同一份）
+   * ------------------------------------------------------------------ */
+  function rawOf(mes) {
+    const id = Number(mes.getAttribute('mesid'));
+    const m = ctx?.chat?.[id];
+    if (!m) return '';
+    return String(m.extra?.display_text ?? m.mes ?? '');
+  }
+
+  const PAIRS = { '“': '”', '"': '"', '＂': '＂', '「': '」', '『': '』', '‘': '’' };
+
+  /* 把元素最外层的那对 “ ” 换成别的一对引号（只动文字节点，不动内部标签） */
+  function swapOuterQuotes(el, open, close) {
+    const walker = doc.createTreeWalker(el, 4 /* SHOW_TEXT */);
+    const nodes = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+    const first = nodes.find(n => n.nodeValue.includes('“'));
+    if (!first) return false;
+    first.nodeValue = first.nodeValue.replace('“', open);
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const at = nodes[i].nodeValue.lastIndexOf('”');
+      if (at >= 0) { nodes[i].nodeValue = nodes[i].nodeValue.slice(0, at) + close + nodes[i].nodeValue.slice(at + 1); return true; }
+    }
+    return true;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ② 引号保留
+   *    渲染出来的译文永远是 “译文”；原文用的是什么引号，就从原始正文里找回来
+   * ------------------------------------------------------------------ */
+  function fixQuotes(mes) {
+    if (!OPTIONS.quotes.enabled) return;
+    const units = mes.querySelectorAll('.sttts-utterance[data-sttts-line]');
+    if (!units.length) return;
+    const rawText = rawOf(mes);
+    if (!rawText) return;
+    let cursor = 0;
+    for (const unit of units) {
+      const el = unit.querySelector('.sttts-translation');
+      if (!el) continue;
+      const text = (el.textContent || '').trim();
+      if (text.length < 3) continue;
+      // 只修插件写死的那种 “译文”：别的说明已经处理过（或不是它画的），一律不碰
+      if (text[0] !== '“' || text[text.length - 1] !== '”') continue;
+      const inner = text.slice(1, -1);
+      if (!inner) continue;
+      let at = rawText.indexOf(inner, cursor);
+      if (at < 0) at = rawText.indexOf(inner);
+      if (at < 0) continue;
+      cursor = at + inner.length;
+      const open = rawText[at - 1], close = rawText[at + inner.length];
+      const want = PAIRS[open];
+      if (!want || want !== close) continue;                    // 原文那里不是一对引号：不动
+      if (open === '“' && close === '”' && OPTIONS.quotes.keepCurly) continue;
+      if (swapOuterQuotes(el, open, close)) log('引号', open + inner + close);
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ③ 双语去重：中文（中文） → 中文
+   * ------------------------------------------------------------------ */
+  const strip = s => String(s).replace(/[\s\p{P}\p{S}]/gu, '');
+
+  function dedupeParen(el) {
+    if (!OPTIONS.bilingual.enabled || !OPTIONS.bilingual.dedupeParen) return;
+    if (el.dataset.stipnDedup) return;
+    if (el.children.length) return;                             // 有内嵌标签就不冒险动
+    const text = el.textContent || '';
+    const outer = /^([“「『"＂])([\s\S]*)([”」』"＂])$/.exec(text.trim());
+    const body = outer ? outer[2] : text;
+    const m = /^([\s\S]*?)\s*[（(]\s*([^（）()]{1,300}?)\s*[）)]\s*$/.exec(body);
+    if (!m) return;
+    const main = m[1].trim(), paren = m[2].trim();
+    if (!main || !paren) return;
+    const a = strip(main), b = strip(paren);
+    if (!a || !b) return;
+    // 括号里的内容就是前半段本身（或前后缀包含），才算重复
+    const same = a === b || (a.length >= 3 && (b.includes(a) || a.includes(b)) && Math.min(a.length, b.length) / Math.max(a.length, b.length) >= 0.8);
+    if (!same) return;
+    const out = (outer ? outer[1] : '') + main + (outer ? outer[3] : '');
+    el.textContent = out;
+    el.dataset.stipnDedup = '1';
+    log('双语去重', text, '→', out);
+  }
+
+  function fixBilingual(mes) {
+    if (!OPTIONS.bilingual.enabled) return;
+    for (const el of mes.querySelectorAll('.sttts-translation')) dedupeParen(el);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ④ 工具按钮：搬进酒馆原生的「⋯ 更多」容器
+   * ------------------------------------------------------------------ */
+  function extraHolder(mes) {
+    const bar = mes.querySelector('.mes_buttons');
+    if (!bar) return null;
+    return bar.querySelector('.extraMesButtons')
+      || bar.querySelector('[class*="extraMes"]')
+      || bar.querySelector('[class*="mes_extra"]');
+  }
+
+  function placeTool(mes) {
+    if (!OPTIONS.tools.enabled) return;
+    const btn = mes.querySelector('[data-sttts-tools]');
+    if (!btn) return;
+    const holder = extraHolder(mes);
+    if (!holder) return;                                        // 这个酒馆没有「更多」容器：先留在原位
+    if (btn.parentElement !== holder) {
+      holder.prepend(btn);
+      log('工具按钮已搬进「更多」', mes.getAttribute('mesid'));
+    }
+    btn.classList.add('stipn-in-extra');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 一次处理：把它们串起来
+   * ------------------------------------------------------------------ */
+  function pass() {
+    if (!doc.querySelector('#chat')) return;
+    for (const mes of doc.querySelectorAll('#chat .mes[mesid]')) {
+      try { placeTool(mes); fixQuotes(mes); fixBilingual(mes); } catch (e) { log('处理出错', e); }
+    }
+  }
+
+  let timer = 0;
+  function queue() {
+    clearTimeout(timer);
+    timer = setTimeout(pass, 80);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 提示词不在这里：双语规则请写进小手机的语音预设
+   * （设置 → 正文 → 语音预设 → 提示词条目），脚本只做显示层兜底。
+   * ------------------------------------------------------------------ */
+
+  /* ------------------------------------------------------------------ *
+   * 挂起来：事件 + DOM 观察
+   * ------------------------------------------------------------------ */
+  const cleanups = [];
+  function listenEvents() {
+    const es = ctx?.eventSource, et = ctx?.eventTypes;
+    if (!es || !et) return;
+    const on = (name, fn) => {
+      const type = et[name];
+      if (!type) return;
+      try { es.on(type, fn); cleanups.push(() => es.removeListener(type, fn)); } catch { /* 忽略 */ }
+    };
+    for (const name of ['MESSAGE_RECEIVED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_UPDATED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'CHAT_CHANGED', 'MORE_MESSAGES_LOADED']) on(name, queue);
+  }
+
+  function observe() {
+    const chat = doc.querySelector('#chat');
+    if (!chat) return false;
+    const mo = new top.MutationObserver(records => {
+      for (const r of records) {
+        if (!r.addedNodes?.length) continue;
+        queue();
+        return;
+      }
+    });
+    mo.observe(chat, { childList: true, subtree: true });
+    cleanups.push(() => mo.disconnect());
+    return true;
+  }
+
+  function start() {
+    injectCSS();
+    listenEvents();
+    let tries = 0;
+    const boot = () => {
+      if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
+      if (!observe() && tries++ < 100) return setTimeout(boot, 100);
+      pass();
+      setTimeout(pass, 400);
+      setTimeout(pass, 1200);
+      console.info(TAG + ' v' + VERSION + ' 已生效：' + [
+        OPTIONS.waves.enabled && '声波 ' + Math.round(OPTIONS.waves.scale * 100) + '%',
+        OPTIONS.quotes.enabled && '引号保留',
+        OPTIONS.bilingual.enabled && '双语去重',
+        OPTIONS.tools.enabled && '工具按钮进「更多」',
+      ].filter(Boolean).join(' · '));
+      try {
+        const seen = top.localStorage.getItem('stipn.patch.version');
+        top.localStorage.setItem('stipn.patch.version', VERSION);
+        if (seen && seen !== VERSION && top.toastr) top.toastr.info('补丁已更新到 v' + VERSION, '小手机');
+      } catch { /* 无痕模式之类，忽略 */ }
+    };
+    boot();
+  }
+
+  function stop() {
+    clearTimeout(timer);
+    for (const fn of cleanups.splice(0)) { try { fn(); } catch { /* 忽略 */ } }
+    removeCSS();
+    for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra');
+    try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
+    console.info(TAG + ' 已停用');
+  }
+
+  // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
+  try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
+
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop };
+
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
+}
