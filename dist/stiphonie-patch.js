@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.7';
+  const VERSION = '1.19.8';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1446,38 +1446,93 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /** 这次配音是哪一层楼：点过哪个菜单就是哪层，自动配音取最新一条角色回复 */
+  /**
+   * 这次配音是哪一层楼。
+   * 只认**角色的回复楼层**：点过的那个（lastMesid）如果是 user 楼层就不算——
+   * 「转述」玩法里 AI 会把 user 那段话原样复述一遍，两边文字一样，认错楼层就会把标签写进 user 消息里。
+   */
+  let extrasTrace = [];
+
+  /** 把这次音效写回的过程追加到页面底部的抓包框里（开着的时候才有） */
+  function appendCatchTrace() {
+    try {
+      const box = doc.getElementById('stipn-catch');
+      if (!box?.__paint) return;
+      const block = extrasTrace.length ? '\n\n【写回结果】\n' + extrasTrace.join('\n') : '';
+      const strip = t => String(t || '').replace(/\n\n【写回结果】[\s\S]*$/, '');
+      box.__text = strip(box.__text) + block;
+      box.__alt = strip(box.__alt) + block;
+      if (!box.__only) box.__paint();
+    } catch { /* 忽略 */ }
+  }
+
   function voiceFloor() {
     const chat = liveCtx()?.chat || [];
-    if (Number.isFinite(lastMesid) && lastMesid >= 0 && chat[lastMesid]) return lastMesid;
-    for (let i = chat.length - 1; i >= 0; i--) if (chat[i] && !chat[i].is_user) return i;
+    const isReply = i => !!chat[i] && !chat[i].is_user && !chat[i].is_system;
+    if (Number.isFinite(lastMesid) && lastMesid >= 0 && isReply(lastMesid)) return lastMesid;
+    for (let i = chat.length - 1; i >= 0; i--) if (isReply(i)) return i;
     return -1;
+  }
+
+  /** 标签可能落进去的几层楼：最近的角色回复（新的在前），用来在“转述”这种两边文字一样的情况下认人 */
+  function replyFloors(take = 4) {
+    const chat = liveCtx()?.chat || [];
+    const out = [];
+    if (Number.isFinite(lastMesid) && lastMesid >= 0 && chat[lastMesid] && !chat[lastMesid].is_user) out.push(lastMesid);
+    for (let i = chat.length - 1; i >= 0 && out.length < take; i--) {
+      if (chat[i] && !chat[i].is_user && !chat[i].is_system && !out.includes(i)) out.push(i);
+    }
+    return out;
   }
 
   function maybeExtras(answer) {
     const {rows, sounds, bgm} = readExtras(answer);
-    if (!sounds.length && !bgm) return;
+    extrasTrace = [`解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
+    if (!sounds.length && !bgm) { extrasTrace.push('没有可写的标签'); appendCatchTrace(); return; }
+    const floors = replyFloors();
     const floor = voiceFloor();
     const m = liveCtx()?.chat?.[floor];
-    if (!m) return;
-    const job = {floor, rows, sounds, bgm, before: String(m.mes ?? ''), last: 0};
+    if (!m) { extrasTrace.push('找不到角色回复楼层，不写'); appendCatchTrace(); return; }
+    const job = {floor, floors: floors.length ? floors : [floor], rows, sounds, bgm, before: String(m.mes ?? ''), last: 0};
     // 已经写进去了（插件比我们读回得快）：直接当作“刚写完”
     if (rows.length && rows.every(r => job.before.includes(r.voiced))) job.last = Date.now();
     extrasJob = job;
     waitExtras(job, Date.now());
   }
 
+  /** 在候选楼层里找“插件已经把台词写进去”的那一层 */
+  function findWritten(job) {
+    const chat = liveCtx()?.chat || [];
+    for (const i of job.floors) {
+      const m = chat[i];
+      if (!m || m.is_user || m.is_system) continue;
+      const text = String(m.mes ?? '');
+      if (job.rows.length ? job.rows.every(r => text.includes(r.voiced)) : text) return i;
+    }
+    return -1;
+  }
+
   /** 等插件把台词写进这层楼（它写的就是我们见过的那些 voiced 串），稳住了再插标签 */
   function waitExtras(job, started) {
     if (extrasJob !== job) return;
-    const m = liveCtx()?.chat?.[job.floor];
-    const text = String(m?.mes ?? '');
-    if (text !== job.before) job.last = Date.now();
+    const hit = findWritten(job);
+    if (hit >= 0) {
+      job.floor = hit;
+      const text = String(liveCtx()?.chat?.[hit]?.mes ?? '');
+      if (text !== job.before) { job.last = Date.now(); job.before = text; }
+    }
     const done = job.rows.length
-      ? job.rows.every(r => text.includes(r.voiced)) && job.last && Date.now() - job.last > 500
-      // 只有标签、没有台词行（模型把标签单独写在最后）：不用等台词落盘
+      ? hit >= 0 && job.last && Date.now() - job.last > 500
+      // 只有标签、没有台词行：不用等台词落盘
       : Date.now() - started > 1500;
-    if (done) { extrasJob = null; commitExtras(job); return; }
-    if (Date.now() - started > 90000) { extrasJob = null; commitExtras(job); return; }
+    if (done) {
+      extrasTrace.push(`写到第 ${job.floor + 1} 楼（角色回复）`); appendCatchTrace();
+      extrasJob = null; commitExtras(job); return;
+    }
+    if (Date.now() - started > 90000) {
+      extrasTrace.push('等台词落盘超时（90 秒），仍然试着写'); appendCatchTrace();
+      extrasJob = null; commitExtras(job); return;
+    }
     setTimeout(() => waitExtras(job, started), 300);
   }
 
@@ -1485,7 +1540,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try {
       const c = liveCtx(), m = c?.chat?.[job.floor];
       if (!m) return;
-      let text = String(m.mes ?? ''), cursor = 0, added = 0;
+      // 绝不往 user / 系统楼层写：转述局面下两边文字一样，认错就会写错地方
+      if (m.is_user || m.is_system) { extrasTrace.push('目标楼层是 user 消息，放弃写入'); appendCatchTrace(); return; }
+      let text = String(m.mes ?? ''), cursor = 0, added = 0, skipped = 0;
       // 原句和配音行的对应：精确 → 去标点 → 互相包含（至少 6 个字）
       const rowFor = said => {
         const n = normText(said);
@@ -1498,7 +1555,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           || null;
       };
       for (const {said, n, tag, row: host} of job.sounds) {
-        if (text.includes(tag)) continue;
+        if (text.includes(tag)) { skipped++; continue; }
         // 标签自己占一行时，解析阶段已经把它挂到上面那句/那条台词上了
         const row = host || rowFor(n || normText(said));
         let at = -1;
@@ -1516,11 +1573,20 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         added++;
       }
       if (job.bgm && !text.includes(job.bgm)) { text = job.bgm + '\n' + text; added++; }
+      extrasTrace.push(`写入：新增 ${added} 个，正文里已有 ${skipped} 个`); appendCatchTrace();
       if (!added) return;
       m.mes = text;
       if (Array.isArray(m.swipes) && m.swipe_id != null) m.swipes[m.swipe_id] = text;
       try { c.updateMessageBlock?.(job.floor, m); } catch { /* 忽略 */ }
       Promise.resolve(c.saveChat?.()).catch(() => { /* 存不了就算了，正文已经改好 */ });
+      // 写完回头看一眼：插件如果又用自己的版本覆盖回去，这里会显示“被覆盖”
+      setTimeout(() => {
+        try {
+          const now = String(liveCtx()?.chat?.[job.floor]?.mes ?? '');
+          const mine = [...job.sounds.map(s => s.tag), job.bgm].filter(t => t && now.includes(t)).length;
+          extrasTrace.push(`复核：正文里还有 ${mine} 个标签${mine ? '' : '（被插件覆盖回去了）'}`); appendCatchTrace();
+        } catch { /* 忽略 */ }
+      }, 1500);
       try { top.toastr?.info?.(added > 1 ? `顺手写进 ${added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 忽略 */ }
       queueRender(job.floor);
     } catch { /* 忽略 */ }
