@@ -84,7 +84,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.8.2';
+  const VERSION = '1.8.3';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1296,22 +1296,38 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     'https://fastly.jsdelivr.net/gh/cone97218-alt/stiphonie-patch@main/dist/stiphonie-patch.js',
     'https://cdn.statically.io/gh/cone97218-alt/stiphonie-patch/main/dist/stiphonie-patch.js',
   ];
+  const patchVersionOf = code => /const VERSION = '([^']+)'/.exec(String(code || ''))?.[1] || '';
+  const versionRank = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
+  /** a 比 b 新？ */
+  function isNewer(a, b) {
+    const x = versionRank(a), y = versionRank(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+    return false;
+  }
+  /** 手动热更新：几个源并行取，挑版本号最高的那份就地替换（CDN 之间不同步也不会拿到旧的） */
   async function hotUpdate() {
     const before = VERSION;
-    let code = '', lastError = '';
-    for (const url of PATCH_URLS) {
+    const got = [];
+    await Promise.all(PATCH_URLS.map(async url => {
       try {
         const res = await (originalFetch || top.fetch).call(top, url + (url.includes('?') ? '&' : '?') + 'v=' + Date.now(), {cache: 'no-store'});
         if (!res.ok) throw Error('HTTP ' + res.status);
         const text = await res.text();
-        if (!/__stiphoniePatch/.test(text) || !/ST-iPhonie/.test(text) || !/const VERSION = '/.test(text)) throw Error('内容不对');
-        code = text;
-        break;
-      } catch (error) { lastError = error?.message || String(error); }
+        if (!/__stiphoniePatch/.test(text) || !/ST-iPhonie/.test(text)) throw Error('内容不对');
+        const v = patchVersionOf(text);
+        if (!v) throw Error('没有版本号');
+        got.push({v, text});
+      } catch { /* 这个源算了 */ }
+    }));
+    if (!got.length) throw Error('拉不到（网络或代理）');
+    got.sort((a, b) => (isNewer(a.v, b.v) ? -1 : isNewer(b.v, a.v) ? 1 : 0));
+    const best = got[0];
+    if (!isNewer(best.v, before)) {
+      if (best.v === before) return {before, now: before};
+      throw Error(`远端只有 v${best.v}，比当前 v${before} 旧`);
     }
-    if (!code) throw Error('拉不到最新版（' + (lastError || '网络不通') + '）');
-    new Function(code)();
-    return {before, now: top.__stiphoniePatch?.version || '?'};
+    new Function(best.text)();
+    return {before, now: top.__stiphoniePatch?.version || best.v};
   }
 
   function panelCSS() {
