@@ -61,6 +61,7 @@
     },
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
     // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着时连 fetch 都不包）
+    repairTags: true,                        // 显示层：把被吃掉了尖括号的标签重建回按钮
     captureVoice: false,
     // 给目录/楼层管理类插件用的只读接口（window.stIphonie 升到 apiVersion 5）
     publicApi: true,
@@ -69,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.16.1';
+  const VERSION = '1.17.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -556,6 +557,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (const mes of list) {
       try {
         placeTool(mes);
+        repairLeaked(mes);                                              // 被吃掉了尖括号的标签：重建
         if (mes.getAttribute('is_system') === 'true') drawHidden(mes);   // 隐藏楼层也要有波（同步假渲染）
         const hasLines = !!mes.querySelector('.sttts-utterance');
         const id = Number(mes.getAttribute('mesid'));
@@ -563,6 +565,89 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
       } catch (e) { log('处理出错', e); }
     }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ⑩ 显示层修复：有的美化卡/正则会把渲染结果里的 < > 全删掉，
+   *    于是 "<span class="sttts-sound" …>呼噜声</span>" 变成一串纯文本。
+   *    这里认出这种文本，按里面的属性把真正的按钮重新建出来
+   *    （正文 mes 是好的，坏的只是显示）。
+   * ------------------------------------------------------------------ */
+  const LEAK = /span class="sttts-(sound|bgm|utterance)"/;
+
+  function repairLeaked(mes) {
+    if (OPTIONS.repairTags === false) return false;
+    if (!mes) return false;
+    const box = mes.querySelector('.mes_text');
+    if (!box) return false;
+    if (!String(box.textContent || '').includes('span class="sttts-')) return false;
+    const nodes = [];
+    try {
+      const walker = doc.createTreeWalker(box, 4);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (LEAK.test(n.nodeValue || '')) nodes.push(n);
+    } catch { return false; }
+    if (!nodes.length) return false;
+    for (const node of nodes) {
+      try { node.replaceWith(chipFragment(String(node.nodeValue || ''))); } catch { /* 忽略 */ }
+    }
+    log('修好了被吃掉尖括号的标签', nodes.length);
+    return true;
+  }
+
+  /** 把一串被剥掉 < > 的标签文本，按里面的属性重建回真正的元素 */
+  function chipFragment(text) {
+    const frag = doc.createDocumentFragment();
+    const re = /span class="sttts-(sound|bgm)"([\s\S]*?)\/button\s*\/span/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      frag.append(text.slice(last, m.index));
+      const el = buildChip(m[1], m[2]);
+      frag.append(el || m[0]);
+      last = m.index + m[0].length;
+    }
+    frag.append(text.slice(last));
+    return frag;
+  }
+
+  function buildChip(kind, attrs) {
+    const attr = name => {
+      const m = new RegExp(name.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&') + '="([^"]*)"').exec(attrs);
+      return m ? m[1] : '';
+    };
+    const token = attr('data-sttts-token');
+    const aria = attr('aria-label');
+    // 可见文字在最后一个属性之后、/button 之前
+    let label = '';
+    if (aria) {
+      const at = attrs.lastIndexOf('aria-label="' + aria + '"');
+      label = attrs.slice(at + ('aria-label="' + aria + '"').length);
+    }
+    if (!label.trim()) label = attrs.split('"').pop() || '';
+    label = label.replace(/\/button[\s\S]*$/, '').replace(/^[\s"<>]+/, '').replace(/[\s"<>]+$/, '');
+    const span = doc.createElement('span');
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.dataset.stttsAction = kind === 'sound' ? 'sound' : 'bgm';
+    button.textContent = label;
+    button.title = attr('title');
+    if (aria) button.setAttribute('aria-label', aria);
+    if (kind === 'sound') {
+      const index = attr('data-sttts-sound');
+      if (index === '') return null;
+      span.className = 'sttts-sound';
+      span.dataset.stttsSound = index;
+      button.className = 'sttts-sound-chip';
+      button.dataset.stttsKind = attr('data-sttts-kind') || 'sfx';
+    } else {
+      const index = attr('data-sttts-bgm');
+      if (index === '') return null;
+      span.className = 'sttts-bgm';
+      span.dataset.stttsBgm = index;
+      button.className = 'sttts-bgm-chip';
+    }
+    if (token) span.dataset.stttsToken = token;
+    span.append(button);
+    return span;
   }
 
   let timer = 0;
@@ -1139,6 +1224,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加 GD 音乐台（网易云 + JOOX），刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加 GD 音乐台', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
+    {tab:'其他', path:'repairTags', label:'修复被吃掉的标签', type:'switch', hint:'有的美化卡会把渲染结果里的 < > 删掉；开了就把那些按钮按原样重建回来'},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求的正文和模型返回贴到页面底部，排错用"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
