@@ -1,4 +1,4 @@
-﻿# ST-iPhonie 补丁 · stiphonie-patch
+# ST-iPhonie 补丁 · stiphonie-patch
 
 给「小手机」（[ST-iPhonie](https://github.com/hey8v0/ST-iPhonie)）打的几处覆盖式修正，用**酒馆助手（JS-Slash-Runner）脚本**的形式加载，不改插件本体、不会随插件更新失效。
 
@@ -34,7 +34,7 @@
 ```js
 waves:     { enabled, scale, smoothMs, easing, staggerMs, readyDot, playedLine }
 quotes:    { enabled, keepCurly }
-bilingual: { enabled, dedupeParen }
+bilingual: { enabled, dedupeParen, fixPreceding }
 tools:     { enabled, iconScale, hideDrawInMenu }
 debug:     false
 ```
@@ -42,11 +42,25 @@ debug:     false
 - `waves.scale`：`0.65` → 想更小改 `0.55`，想大一点改 `0.8`
 - `waves.smoothMs`：柱子追上音量的时间。嫌太软降到 `80`，还嫌硬就 `160~200`
 - `waves.staggerMs`：相邻柱子错开的毫秒。`0` = 完全同步
+- `bilingual.fixPreceding`：解析前摆正「外语（中文）」+标签的写法（默认开）
 - `quotes.keepCurly`：原文就是弯引号时要不要也保持（`false` 会统一成直角引号，一般不用动）
 - `tools.enabled: false`：工具按钮留在原来的位置
 - `tools.hideDrawInMenu: false`：把「生图 / 配图」放回菜单（默认屏蔽）
 
 改完保存脚本、刷新页面生效。
+
+## 插件是怎么认出「这是一句台词」的
+
+默认格式是 `“{译文}”<tts>角色|情绪|文本</tts>`，所以它要的是**引号里的译文 + 紧挨着的标签**二者齐全。`core/protocol.js` 的 `repaired()` 只认 `"" 「」 『』 ＂` 这几种引号，而且必须**紧贴** `<tts>`。
+
+| 写法 | 插件看到什么 |
+|---|---|
+| `“你好”<tts>…</tts>` | ✅ 正常：引号里的就是译文 |
+| `「こんにちは」<tts>…</tts>` | ✅ 能认（会先把「」转成 “”），但显示成弯引号 → 补丁②还原 |
+| `「こんにちは」（你好）<tts>…</tts>` | ❌ 引号没有紧贴标签 → 当成「标签前面没译文」：原句留着，再补一句 → 重复 |
+| `你好<tts>…</tts>`（没引号） | ⚠️ 退回 `looseLines`：把标签里的原文当显示文本，译文就丢了 |
+
+`bilingual.fixPreceding` 就是在**插件解析之前**把第三种摆正成第一种（括号里的中文提到引号里），第四种暂不处理。
 
 ## 它到底改了什么
 

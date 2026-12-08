@@ -1,4 +1,4 @@
-/* ============================================================================
+﻿/* ============================================================================
  * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
@@ -36,6 +36,7 @@
     bilingual: {
       enabled: true,
       dedupeParen: true,                      // 去掉「中文（中文）」里重复的括号
+      fixPreceding: true,                     // 「外语（中文）」<tts> 这种夹了括号的写法，解析前先摆正
     },
     tools: {
       enabled: true,                          // 把工具按钮收进「⋯ 更多」
@@ -47,7 +48,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.0.1';
+  const VERSION = '1.1.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -180,7 +181,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const units = mes.querySelectorAll('.sttts-utterance[data-sttts-line]');
     if (!units.length) return;
     const rawText = rawOf(mes);
-    if (!rawText) return;
+    const mesid = Number(mes.getAttribute('mesid'));
     let cursor = 0;
     for (const unit of units) {
       const el = unit.querySelector('.sttts-translation');
@@ -191,6 +192,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (text[0] !== '“' || text[text.length - 1] !== '”') continue;
       const inner = text.slice(1, -1);
       if (!inner) continue;
+      // 解析前摆正过的那几句：引号样式记在这里，直接照它还原
+      const recorded = desiredQuotes.get(mesid + '\u0000' + inner);
+      if (recorded) {
+        if (swapOuterQuotes(el, recorded[0], recorded[1])) log('引号（记录）', recorded[0] + inner + recorded[1]);
+        continue;
+      }
+      if (!rawText) continue;
       let at = rawText.indexOf(inner, cursor);
       if (at < 0) at = rawText.indexOf(inner);
       if (at < 0) continue;
@@ -233,6 +241,63 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function fixBilingual(mes) {
     if (!OPTIONS.bilingual.enabled) return;
     for (const el of mes.querySelectorAll('.sttts-translation')) dedupeParen(el);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ③-2 解析前摆正：外语（中文）<tts>角色|情绪|外语</tts>
+   *      插件的台词格式是「引号里的译文 + 紧挨着的标签」。中间夹一层括号，
+   *      引号就不再“紧挨着”标签，插件会把它当成“标签前面没有译文”，
+   *      于是原句留在原地、又补一句，看起来就是重了两遍。
+   *      这里在插件解析之前把 引号(外语)（中文） 改写成 引号(中文)。
+   *      只在“引号里 == 标签里的原文、括号里是中文、原文不是中文”时动手，
+   *      所以「他说「你好」（笑）」这种不会被误改。
+   * ------------------------------------------------------------------ */
+  const HAN = /\p{Script=Han}/u;
+  const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  const HANGUL = /\p{Script=Hangul}/u;
+  const looksForeign = s => KANA.test(s) || HANGUL.test(s) || /[A-Za-z]{2,}/.test(s);
+
+  /** 改写记录：改完之后要还原成哪种引号（键：mesid + 译文） */
+  const desiredQuotes = new Map();
+
+  function rewriteTail(seg, inner, mesid) {
+    const none = { seg, suffix: '' };
+    const parts = inner.replaceAll('｜', '|').split('|');
+    if (parts.length < 2 || parts.length > 3) return none;
+    const said = parts[parts.length - 1].trim();
+    if (!said) return none;
+    const tail = /([“"「『＂])([^“”"「」『』＂\n]{1,600})([”"」』＂])\s*[（(]\s*([^（）()\n]{1,300}?)\s*[）)]\s*$/.exec(seg);
+    if (!tail) return none;
+    const [, open, quoted, close, trans] = tail;
+    if (strip(quoted) !== strip(said)) return none;     // 引号里不是标签里的原文：不猜
+    const head = seg.slice(0, tail.index);
+    // 外语原文 + 括号里的中文译文：把括号里的那半提到引号里
+    if (HAN.test(trans) && looksForeign(quoted)) {
+      try { desiredQuotes.set(mesid + '\u0000' + trans, [open, close]); } catch { /* 忽略 */ }
+      log('解析前摆正', seg.slice(tail.index), '→', open + trans + close);
+      return { seg: head + open + trans + close, suffix: '' };
+    }
+    // 中文原句 + 括号里的动作/语气：括号挪到标签后面，省得原句被重复显示一遍
+    if (!looksForeign(quoted)) {
+      return { seg: head + open + quoted + close, suffix: '（' + trans + '）' };
+    }
+    return none;
+  }
+
+  /** 把每个标签前面那种「引号(外语)（中文）」摆正 */
+  function fixPreceding(text, mesid = -1) {
+    const out = [];
+    const tag = /<(?:i-tts|tts)(?=[\s>])[^>]*>[\s\S]{1,3000}?<\/(?:i-tts|tts)>/gi;
+    let last = 0, m;
+    while ((m = tag.exec(text))) {
+      const inner = /^<(?:i-tts|tts)(?=[\s>])[^>]*>([\s\S]*?)<\/(?:i-tts|tts)>$/i.exec(m[0])?.[1] ?? '';
+      const { seg, suffix } = rewriteTail(text.slice(last, m.index), inner, mesid);
+      out.push(seg, m[0], suffix);
+      last = m.index + m[0].length;
+    }
+    if (!out.length) return text;
+    out.push(text.slice(last));
+    return out.join('');
   }
 
   /* ------------------------------------------------------------------ *
@@ -344,10 +409,25 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return true;
   }
 
+  /* 解析前摆正：挂在插件自己的钩子前面（它是 BEFORE_REGEX / order 100） */
+  function installFormatter() {
+    if (!OPTIONS.bilingual.enabled || !OPTIONS.bilingual.fixPreceding) return;
+    const mf = ctx?.messageFormatter, stage = mf?.stage;
+    if (!mf?.addHook || !stage?.BEFORE_REGEX) { log('这个酒馆没有消息格式钩子，解析前摆正跳过'); return; }
+    mf.addHook((text, meta) => {
+      try {
+        if (!text || meta?.isUser || meta?.isSystem || meta?.isReasoning || meta?.messageId < 0) return text;
+        return fixPreceding(String(text), Number(meta.messageId));
+      } catch { return text; }
+    }, { stage: stage.BEFORE_REGEX, order: 50 });
+    log('解析前摆正已挂上');
+  }
+
   function start() {
     injectCSS();
     listenEvents();
     watchMenus();
+    installFormatter();
     let tries = 0;
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
@@ -382,7 +462,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, fixPreceding };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
