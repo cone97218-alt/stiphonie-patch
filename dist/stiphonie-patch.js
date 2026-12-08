@@ -47,6 +47,8 @@
     voiceExtras: {
       sounds: true,                           // 音效库开着时才补（设置 → 音效 → 正文音效）
       bgm: true,                              // 背景音乐没关时才补（设置 → 音乐）
+      soundsRule: '',                         // 空 = 用内置规则；填了就整段照你写的发（支持 {{名单}}）
+      bgmRule: '',                            // 同上
     },
     // 默认音源：列表里没有这条时帮你加一条（刷新一次页面才在设置里看到）
     defaultSource: {
@@ -69,7 +71,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.14.0';
+  const VERSION = '1.15.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -745,11 +747,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             const answer = readAnswer(text);
             if (!answer.trim()) return;
             if (OPTIONS.captureVoice) {
-              const report = '【发给模型的这段正文】\n' + formatBody(init.body) + '\n\n【模型返回】\n' + answer;
+              // 用真正发出去的那份 body（含补丁刚加的音效/配乐规则），不是原始 body
+              const report = '【这次真的发出去的提示词】\n' + formatBody(sent?.body ?? init?.body) + '\n\n【模型返回】\n' + answer;
               w.__stipnLastVoice = report;
               console.info(TAG + '\n' + report);
               showCatch(report);
-              try { top.toastr?.info?.('配音返回已贴在页面底部，点「复制」发我即可', '小手机·补丁'); } catch { /* 忽略 */ }
+              try { top.toastr?.info?.('配音请求已贴在页面底部（含补丁加的音效/配乐规则），点「复制」发我即可', '小手机·补丁'); } catch { /* 忽略 */ }
             }
             maybeExtras(answer);
           }).catch(() => { /* 读不到就算了 */ });
@@ -794,6 +797,23 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { return null; }
   }
 
+  /** 内置规则（面板里那一栏留空时用；{{名单}} 会换成自带音效包的名字） */
+  const SOUND_RULE_TEXT = [
+    '【音效】',
+    '一行一句：先写这句声音所在处的那句正文原话（一字不差、不加引号），紧接着写标签。',
+    '· 换场景/环境：<ambience>名字</ambience>（一直循环到下一个；要停写 <ambience>停</ambience>）',
+    '· 一句话里发出的声音：<sfx>名字</sfx>，要分轻重就写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>',
+    '· 名字尽量从这份名单里挑（挑不到也可以自己写个短的）：{{名单}}',
+  ].join('\n');
+  const BGM_RULE_TEXT = [
+    '【配乐】',
+    '另起一行只写一个标签：<bgm>歌名 - 歌手</bgm>，歌名和歌手按原文写。场景和情绪没变、或者不确定歌名，就整节不写。',
+  ].join('\n');
+  const fillRule = (custom, fallback, names) => {
+    const text = String(custom ?? '').trim() || fallback;
+    return text.replaceAll('{{名单}}', names?.length ? names.slice(0, 140).join('、') : '雨夜、敲门、脚步、翻书、心跳');
+  };
+
   /** 这次配音要额外写给模型的两段规则（跟着插件里的开关：正文音效 / 背景音乐） */
   function extrasRules(names) {
     const s = ttsSettings() || {};
@@ -802,14 +822,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const wantSounds = OPTIONS.voiceExtras?.sounds !== false && s.sounds?.enabled === true && !/<(?:sfx|ambience)\b/i.test(body);
     const wantBgm = OPTIONS.voiceExtras?.bgm !== false && s.music?.bgm && s.music.bgm !== 'off' && !/<bgm\b/i.test(body);
     if (!wantSounds && !wantBgm) return '';
-    const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。哪一节没有内容就**整节不写**，不要写「无」或占位词。'];
-    if (wantSounds) out.push('', '【音效】',
-      '一行一句：先写这句声音所在处的那句正文原话（一字不差、不加引号），紧接着写标签。',
-      '· 换场景/环境：<ambience>名字</ambience>（一直循环到下一个；要停写 <ambience>停</ambience>）',
-      '· 一句话里发出的声音：<sfx>名字</sfx>，要分轻重就写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>',
-      names?.length ? '· 名字只能从这份名单里挑，挑不到就不写：' + names.slice(0, 140).join('、')
-        : '· 名字用简短中文，比如 雨夜、敲门、脚步、翻书、心跳');
-    if (wantBgm) out.push('', '【配乐】', '另起一行只写一个标签：<bgm>歌名 - 歌手</bgm>，歌名和歌手按原文写。场景和情绪没变、或者不确定歌名，就整节不写。');
+    const out = ['【另外两件事：只写标签，不写正文】', '在上面那些台词行之后接着写；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
+    if (wantSounds) out.push('', fillRule(OPTIONS.voiceExtras?.soundsRule, SOUND_RULE_TEXT, names));
+    if (wantBgm) out.push('', fillRule(OPTIONS.voiceExtras?.bgmRule, BGM_RULE_TEXT, names));
     return out.join('\n');
   }
 
@@ -1086,6 +1101,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'注入', path:'voiceExtras.bgm', label:'配音时补配乐', type:'switch', need:'bgm', hint:'手动配音那一次请求里加配乐规则，写回的 <bgm> 放正文最前面'},
     {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
+    {tab:'注入', path:'voiceExtras.soundsRule', label:'音效规则（留空用内置）', type:'text', rows:6, placeholder:SOUND_RULE_TEXT, hint:'配音那一次请求里补的音效规则，留空就用内置；可以用 {{名单}} 占位符代表自带音效包的名字'},
+    {tab:'注入', path:'voiceExtras.bgmRule', label:'配乐规则（留空用内置）', type:'text', rows:4, placeholder:BGM_RULE_TEXT, hint:'配音那一次请求里补的配乐规则，留空就用内置'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加 GD 音乐台（网易云 + JOOX），刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加 GD 音乐台', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
@@ -1238,6 +1255,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 .stipn-row:last-child{border-bottom:0}
 .stipn-row.stipn-off{opacity:.35;cursor:default}
 .stipn-row.stipn-off input,.stipn-row.stipn-off button{pointer-events:none}
+.stipn-col{display:block;cursor:default}
+.stipn-col textarea{display:block;width:100%;margin-top:6px;box-sizing:border-box;border-radius:9px;border:1px solid var(--stipn-line,rgba(255,255,255,.14));background:var(--stipn-chip,rgba(255,255,255,.06));color:inherit;font:12px/1.5 ui-monospace,Consolas,monospace;padding:8px;resize:vertical;min-height:70px}
+.stipn-col textarea::placeholder{color:inherit;opacity:.4}
 .stipn-note{display:flex;gap:9px;padding:9px 0;border-bottom:1px solid var(--stipn-line,rgba(255,255,255,.14));line-height:1.55}
 .stipn-note:last-child{border-bottom:0}
 .stipn-mark{flex:0 0 12px;text-align:center;opacity:.5;font-weight:700}
@@ -1452,6 +1472,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             return h('div', {class: cls, title: hint, onClick: () => { if (!off) this.run(item); }}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
           }
           const value = this.state[item.path];
+          if (item.type === 'text') {
+            return h('div', {class: 'stipn-row stipn-col', title: hint}, [
+              h('span', {class: 'stipn-name'}, item.label),
+              h('textarea', {
+                rows: item.rows || 4, value: value || '', placeholder: item.placeholder || '',
+                onInput: e => this.set(item, e.target.value),
+              }),
+            ]);
+          }
           if (item.type === 'color') {
             return h('label', {class: cls, title: hint}, [
               h('span', {class: 'stipn-name'}, item.label),
