@@ -69,7 +69,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.12.2';
+  const VERSION = '1.13.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -960,7 +960,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 出厂值：面板只存“和它不一样”的项 */
   const PANEL_DEFAULTS = JSON.parse(JSON.stringify(OPTIONS));
   const WAND_ID = 'stipn-wand-entry';
-  const PANEL_TABS = ['外观', '菜单', '隐藏楼层', '注入', '音乐', '其他'];
+  const PANEL_TABS = ['现状', '外观', '菜单', '隐藏楼层', '注入', '音乐', '其他'];
   // parent：总开关关掉时，这一项变灰不可点
   const PANEL_ITEMS = [
     {tab:'外观', path:'waves.enabled', label:'接管声波', type:'switch', hint:"让补丁接管声波外观：缩小、平滑、颜色"},
@@ -1132,6 +1132,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 .stipn-row:last-child{border-bottom:0}
 .stipn-row.stipn-off{opacity:.35;cursor:default}
 .stipn-row.stipn-off input,.stipn-row.stipn-off button{pointer-events:none}
+.stipn-note{display:flex;gap:9px;padding:9px 0;border-bottom:1px solid var(--stipn-line,rgba(255,255,255,.14));line-height:1.55}
+.stipn-note:last-child{border-bottom:0}
+.stipn-mark{flex:0 0 12px;text-align:center;opacity:.5;font-weight:700}
+.stipn-note.stipn-warn{color:#f0b46a}
+.stipn-note.stipn-warn .stipn-mark{opacity:1}
 .stipn-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stipn-row input[type=checkbox]{appearance:none;flex:0 0 38px;width:38px;height:22px;border-radius:99px;background:var(--stipn-chip,rgba(128,128,128,.4));position:relative;cursor:pointer;transition:background .15s}
 .stipn-row input[type=checkbox]::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
@@ -1243,6 +1248,73 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           else if (item.action === 'diagnose') diagnose();
         },
         reset() { resetPanel(); for (const i of PANEL_ITEMS) if (i.path) this.state[i.path] = getPath(OPTIONS, i.path); top.toastr?.info?.('已恢复默认', '小手机·补丁'); },
+        /** 「现状」页：按当前开关，用大白话说清楚现在发生了什么、会有什么后果 */
+        summary() {
+          const on = p => this.state[p] !== false;
+          const S = ttsSettings() || {};
+          const voiceOn = S.general?.voiceEnabled !== false;
+          const mode = S.general?.voiceMode || 'inline';
+          const pluginSounds = S.sounds?.enabled === true;
+          const pluginBgm = !!(S.music?.bgm && S.music.bgm !== 'off');
+          const lines = [], warns = [];
+          const pct = Math.round((Number(this.state['waves.scale']) || 1) * 100);
+          const color = this.state['waves.color'] || '';
+
+          // 外观
+          lines.push(on('waves.enabled')
+            ? `声波按钮缩到 ${pct}%，播放时平滑地跟着音量起伏${color ? `，颜色固定 ${color}` : '，颜色跟随主题'}${on('waves.readyDot') || on('waves.playedLine') ? '，还带已播/未播的小标记' : ''}`
+            : '声波按钮保持插件原样：大一些、一格一格地跳');
+
+          // 菜单
+          lines.push((on('tools.enabled') ? '每层楼的小手机工具按钮收进了酒馆的 ⋯ 菜单' : '小手机工具按钮还在原来的位置')
+            + (on('tools.hideDrawInMenu') ? '，点开看不到「生图 / 配图」' : '，点开能看到「生图 / 配图」'));
+
+          // 隐藏楼层
+          if (!on('hiddenVoice.enabled')) lines.push('隐藏楼层完全不接管：里面的标签会以 <i-tts>…</i-tts> 原文显示，也不能给它们生成配音');
+          else lines.push((on('hiddenVoice.render') ? '隐藏楼层里的标签会正常显示成按钮' : '隐藏楼层里的标签仍然是原文')
+            + '，' + (on('hiddenVoice.write') ? '可以给它们生成配音（过程中会临时取消隐藏一两秒，随后自动改回）' : '但不能给它们生成配音'));
+
+          // 注入
+          const strip = on('storyPrompt.strip'), all = strip && on('storyPrompt.all');
+          lines.push(strip
+            ? `写故事那一次请求里，音效、配乐、台词规则都会被剪掉，正文里不会出现任何标签${all ? '；连记忆、人设、知情范围、防截断也一起剪了，正文质量会明显掉' : ''}`
+            : '写故事那一次请求保持插件原样，模型会在写正文时顺手写标签');
+          const extras = [];
+          if (on('voiceExtras.sounds') && pluginSounds) extras.push('音效');
+          if (on('voiceExtras.bgm') && pluginBgm) extras.push('配乐');
+          lines.push(extras.length
+            ? `手动配音（点整楼生成语音 / 重新标注台词）时会顺带补上${extras.join('和')}，回来的标签自动插进正文`
+            : '手动配音只会出台词标签，不会补音效或配乐');
+
+          // 音乐
+          lines.push(on('defaultSource.enabled')
+            ? '如果设置 → 音乐里没有音源，会自动补一条 GD 音乐台（网易云 / JOOX）'
+            : '不碰设置里的音源');
+
+          // 其他
+          const other = [];
+          if (on('publicApi')) other.push('目录类插件可以查询哪层楼有语音');
+          if (on('captureVoice')) other.push('每次手动配音都会把请求和返回贴在页面底部');
+          if (on('debug')) other.push('控制台会打印调试日志');
+          if (other.length) lines.push(other.join('；'));
+
+          // 需要提醒的冲突
+          if (!voiceOn) warns.push('插件的「正文语音」是关的：声波、配音、写回都不会发生');
+          if (strip && voiceOn && mode === 'inline') warns.push('插件现在是「正文里顺手写」，但正文请求的台词规则被剪掉了：正文不会有台词标签，只能靠手动配音补');
+          if (on('voiceExtras.sounds') && !pluginSounds) warns.push('「配音时补音效」开着，但插件的「正文音效」是关的，实际不会补');
+          if (on('voiceExtras.bgm') && !pluginBgm) warns.push('「配音时补配乐」开着，但插件的「背景音乐」是关的，实际不会补');
+          if (strip && voiceOn && !on('voiceExtras.sounds') && !on('voiceExtras.bgm')) warns.push('正文不写标签、配音也不补：整条链上不会有任何标签');
+          if (on('hiddenVoice.enabled') && !on('hiddenVoice.write')) warns.push('隐藏楼能看见标签，但配不了音（「允许生成配音」关着）');
+          return {lines, warns};
+        },
+        summaryView() {
+          const {lines, warns} = this.summary();
+          const row = (text, cls, mark) => h('div', {class: 'stipn-note ' + cls}, [h('span', {class: 'stipn-mark'}, mark), h('span', {}, text)]);
+          return [
+            ...lines.map(t => row(t, '', '·')),
+            ...warns.map(t => row(t, 'stipn-warn', '!')),
+          ];
+        },
         close() { hidePanel(); },
         async update() {
           if (this.busy) return;
@@ -1311,7 +1383,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
               h('button', {type: 'button', title: '关闭', onClick: () => this.close()}, '×'),
             ]),
             h('div', {class: 'stipn-tabs'}, PANEL_TABS.map(t => h('button', {type: 'button', 'data-on': t === this.tab ? '1' : '0', onClick: () => { this.tab = t; }}, t))),
-            h('div', {class: 'stipn-body'}, PANEL_ITEMS.map(item => this.row(item)).filter(Boolean)),
+            h('div', {class: 'stipn-body'}, this.tab === '现状' ? this.summaryView() : PANEL_ITEMS.map(item => this.row(item)).filter(Boolean)),
             h('div', {class: 'stipn-foot'}, [h('button', {type: 'button', onClick: () => this.reset()}, '恢复默认'), h('button', {type: 'button', onClick: () => this.close()}, '关闭')]),
           ]),
         ]);
