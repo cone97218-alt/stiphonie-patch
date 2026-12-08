@@ -1,12 +1,14 @@
 /* ============================================================================
- * 小手机（ST-iPhonie）补丁 · 热更新加载器
+ * 小手机（ST-iPhonie）补丁 · 热更新加载器 v3
  * ----------------------------------------------------------------------------
- * 只需要粘进「酒馆助手 → 脚本」一次，之后永远不用再碰：
- * 每次打开或刷新酒馆，它都会去仓库取最新版补丁来跑。
+ * 粘进「酒馆助手 → 脚本」一次，之后每次打开/刷新酒馆自动取最新版。
  *
- * 换补丁只改仓库里的 dist/stiphonie-patch.js，这里不用动。
- * 取不到（断网 / CDN 抽风）只会少几个修正，页面其它功能照常；
- * 想当场重装一次：控制台执行 __stiphonieReload(true)。
+ * 取不到时的顺序：本机缓存 → raw.githubusercontent → jsDelivr（三条线）
+ *                 → 酒馆自己的转发（/proxy/，需要开着 enableCorsProxy）
+ * 一条成功就把代码存进本机缓存，下次网络不通也能用最后一版。
+ *
+ * 排查：控制台执行 __stiphoniePatch.diagnose()，会把“找没找到酒馆/聊天区/
+ *      工具按钮”列出来。
  * ========================================================================== */
 {
   const OWNER = 'cone97218-alt';
@@ -15,11 +17,15 @@
   const FILE = 'dist/stiphonie-patch.js';
 
   const TAG = '[小手机·补丁]';
-  // raw 最快反映新提交（缓存约 5 分钟）；jsDelivr 的 @main 可能压旧版十几小时，放后面兜底
+  const CACHE = 'stipn.patch.code';
+  const RAW = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${FILE}`;
   const SOURCES = [
-    `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${FILE}`,
+    RAW,
     `https://cdn.jsdelivr.net/gh/${OWNER}/${REPO}@${BRANCH}/${FILE}`,
     `https://fastly.jsdelivr.net/gh/${OWNER}/${REPO}@${BRANCH}/${FILE}`,
+    `https://gcore.jsdelivr.net/gh/${OWNER}/${REPO}@${BRANCH}/${FILE}`,
+    `https://cdn.statically.io/gh/${OWNER}/${REPO}/${BRANCH}/${FILE}`,
+    `/proxy/${RAW}`,                       // 酒馆自己的转发（要开 enableCorsProxy）
   ];
 
   const top = (() => {
@@ -32,15 +38,14 @@
     return window;
   })();
 
-  const say = text => {
-    try { if (top.toastr) return top.toastr.error(text, '小手机补丁'); } catch { /* 忽略 */ }
-    console.error(TAG, text);
+  const say = (text, kind = 'error') => {
+    try { if (top.toastr) return top.toastr[kind](text, '小手机补丁', { timeOut: 6000 }); } catch { /* 忽略 */ }
+    console[kind === 'error' ? 'error' : 'info'](TAG, text);
   };
 
-  /** 取一段文本，每个源最多等 8 秒 */
-  async function get(url) {
+  async function get(url, ms = 8000) {
     const control = new AbortController();
-    const timer = setTimeout(() => control.abort(), 8000);
+    const timer = setTimeout(() => control.abort(), ms);
     try {
       const response = await fetch(url + (url.includes('?') ? '&' : '?') + 'v=' + Date.now(), { cache: 'no-store', signal: control.signal });
       if (!response.ok) throw Error('HTTP ' + response.status);
@@ -48,24 +53,60 @@
     } finally { clearTimeout(timer); }
   }
 
-  /** 装上最新版补丁；补丁自己会先停掉上一版，所以重复执行不会叠加 */
+  function looksLikePatch(code) {
+    return typeof code === 'string' && /ST-iPhonie/.test(code) && /__stiphoniePatch/.test(code);
+  }
+
+  let cached = null;
+  function readCache() {
+    try {
+      const raw = top.localStorage.getItem(CACHE);
+      return raw && looksLikePatch(raw) ? raw : null;
+    } catch { return null; }
+  }
+  function writeCache(code) {
+    try { top.localStorage.setItem(CACHE, code); } catch { /* 存不下就算了 */ }
+  }
+
+  function run(code, from) {
+    new Function(code)();
+    const version = top.__stiphoniePatch?.version || '?';
+    console.info(TAG, `v${version} 已生效 · 来自 ${from}`);
+    return version;
+  }
+
+  const failed = [];
+
   async function install() {
-    for (const base of SOURCES) {
+    // 1) 先试网络
+    for (const src of SOURCES) {
+      const shown = src.startsWith('/proxy/') ? '酒馆转发' : new URL(src).host;
       try {
-        const code = await get(base);
-        // 仓库地址填错时，有些站点会回一个 HTML 页面：先确认拿到的确实是补丁
-        if (!/ST-iPhonie/.test(code) || !/__stiphoniePatch/.test(code)) throw Error('内容不是补丁脚本');
-        new Function(code)();
-        console.info(TAG, `v${top.__stiphoniePatch?.version || '?'} 已生效 · 来自 ${new URL(base).host}`);
+        const code = await get(src);
+        if (!looksLikePatch(code)) throw Error('内容不是补丁脚本');
+        const version = run(code, shown);
+        writeCache(code);
+        if (cached) say(`补丁已更新到 v${version}`, 'info');
         return true;
       } catch (error) {
-        console.warn(TAG, '这一路没取到：', new URL(base).host, '-', error.name === 'AbortError' ? '超时' : error.message);
+        failed.push(shown + (error.name === 'AbortError' ? '（超时）' : '（' + error.message + '）'));
+        console.warn(TAG, '这一路没取到：', shown, '-', error.name === 'AbortError' ? '超时' : error.message);
       }
     }
-    say('补丁没加载成功：检查仓库是否公开、网络能否访问 raw.githubusercontent.com / jsDelivr');
+    // 2) 全都取不到：用上次成功的那份
+    const code = readCache();
+    if (code) {
+      const version = run(code, '本机缓存');
+      say(`网络不通，用的是上次下到的 v${version}`, 'warning');
+      return true;
+    }
+    console.error(TAG, '全部失败：', failed.join(' / '));
+    say('补丁没加载成功（' + failed.length + ' 条线路都不通）。先检查是不是上不了 GitHub；' +
+        '也可以用 F12 把控制台里 [小手机·补丁] 开头的几行发给我。');
     return false;
   }
 
-  top.__stiphonieReload = install;      // 控制台里 __stiphonieReload() 可手动重装
+  cached = readCache();
+  top.__stiphonieReload = install;
   install();
 }

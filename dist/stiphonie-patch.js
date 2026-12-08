@@ -49,7 +49,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.2.0';
+  const VERSION = '1.2.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -426,8 +426,33 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         }
       }
     });
-    mo.observe(doc.body, { childList: true });
+    mo.observe(doc.body, { childList: true, subtree: false });
     cleanups.push(() => mo.disconnect());
+  }
+
+  /** 菜单已经开着的话再扫一遍（有的酒馆会复用同一个菜单节点） */
+  function sweepMenus() {
+    if (!OPTIONS.tools.enabled || !OPTIONS.tools.hideDrawInMenu) return;
+    for (const menu of doc.querySelectorAll('.sttts-context-menu')) cleanMenu(menu);
+  }
+
+  /** 自检：控制台 __stiphoniePatch.diagnose() */
+  function diagnose() {
+    const info = {
+      version: VERSION,
+      找到酒馆: !!ctx,
+      找到聊天区: !!doc.querySelector('#chat'),
+      楼层数: doc.querySelectorAll('#chat .mes[mesid]').length,
+      插件工具按钮: doc.querySelectorAll('[data-sttts-tools]').length,
+      已搬进更多: doc.querySelectorAll('.stipn-in-extra').length,
+      更多容器: doc.querySelectorAll('.extraMesButtons').length,
+      引号与双语: OPTIONS.quotes.enabled || OPTIONS.bilingual.enabled,
+      菜单屏蔽: OPTIONS.tools.enabled && OPTIONS.tools.hideDrawInMenu,
+      打开的菜单: doc.querySelectorAll('.sttts-context-menu').length,
+    };
+    console.info(TAG + ' 自检', info);
+    if (top.toastr) top.toastr.info('v' + VERSION + ' · 楼层 ' + info.楼层数 + ' · 按钮 ' + info.插件工具按钮 + ' · 已搬 ' + info.已搬进更多, '小手机补丁', { timeOut: 8000 });
+    return info;
   }
 
   /* ------------------------------------------------------------------ *
@@ -438,6 +463,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (const mes of doc.querySelectorAll('#chat .mes[mesid]')) {
       try { placeTool(mes); keepOriginal(mes); fixQuotes(mes); fixBilingual(mes); } catch (e) { log('处理出错', e); }
     }
+    sweepMenus();
   }
 
   let timer = 0;
@@ -534,7 +560,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, fixPreceding, desiredQuotes };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
