@@ -1,4 +1,4 @@
-/* ============================================================================
+﻿/* ============================================================================
  * 小手机（ST-iPhonie）补丁合集 —— 酒馆助手（JS-Slash-Runner）脚本
  * ----------------------------------------------------------------------------
  * 只做“覆盖式修正”，不替换插件里的任何函数：
@@ -44,12 +44,9 @@
       iconScale: 0.8,                         // 收进去以后图标缩小一点
       hideDrawInMenu: true,                   // 菜单里不显示「生图 / 配图」（含给选中文字生图）
     },
-    // 排查用：把「回复后单独配音」那次请求的正文和模型返回打到控制台
-    // （只在请求里带 ⇒ 的配音请求上生效，别的时候完全不碰）
+    // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
+    // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着时连 fetch 都不包）
     captureVoice: false,
-    // 「回复后单独配音」时，让 *…* 包住的心声也能拿到标签
-    // （插件那条规则里写死了“心理描写和没说出口的话都不要”，这里在请求发出前把那半句改掉）
-    voice: { includeInner: true },
     // 给目录/楼层管理类插件用的只读接口（window.stIphonie 升到 apiVersion 5）
     publicApi: true,
     debug: false,
@@ -57,7 +54,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.3.1';
+  const VERSION = '1.4.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -145,6 +142,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   function injectCSS() {
+    if (!doc.head) return false;                 // head 还没解析出来：等 boot 里再试
     let style = doc.getElementById(CSS_ID);
     if (!style) {
       style = doc.createElement('style');
@@ -152,6 +150,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       doc.head.appendChild(style);
     }
     style.textContent = (OPTIONS.waves.enabled ? wavesCSS() : '') + toolsCSS();
+    return true;
   }
 
   function removeCSS() { doc.getElementById(CSS_ID)?.remove(); }
@@ -641,56 +640,26 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return cut ? cut[0] : text.slice(0, 1500);
   }
 
-  /* 插件的单独配音规则里写死了这句：
-       “找出正文里每一句角色真正说出口的台词（一般在引号里）；旁白、动作、心理描写和没说出口的话都不要。”
-     于是带星号的心声永远拿不到标签。这里在请求发出去之前把整句换成允许心声的版本。
-     先按整句换；插件改了措辞就退回按后半句换；都不中就不动（控制台会提示）。 */
-  const RULE_OLD = '找出正文里每一句角色真正说出口的台词（一般在引号里）；旁白、动作、心理描写和没说出口的话都不要。';
-  const RULE_NEW = '找出正文里每一句角色真正说出口的台词（一般在引号或直角引号里），以及正文里被 *…* 包住的心声（情绪字段开头写「心声·」）；旁白、动作和其他没说出口的话都不要。';
-  const SKIP_CLAUSE = '；旁白、动作、心理描写和没说出口的话都不要。';
-  const ALLOW_CLAUSE = '，以及正文里被 *…* 包住的心声（情绪字段开头写「心声·」）；旁白、动作和其他没说出口的话都不要。';
-
-  function patchVoicePrompt(body) {
-    if (!OPTIONS.voice?.includeInner) return body;
-    const text = String(body);
-    if (text.includes(RULE_OLD)) return text.replace(RULE_OLD, RULE_NEW);
-    if (text.includes(SKIP_CLAUSE)) return text.replace(SKIP_CLAUSE, ALLOW_CLAUSE);
-    return body;
-  }
-
   /** 一个请求是不是“回复后单独配音”（提示词里带 ⇒ 的那次） */
   const isVoicing = (url, body) => !!body && /chat-completions|completions|generate/.test(url) && String(body).includes('⇒');
 
+  /* 排查用：只在 captureVoice 打开时包一层 fetch，默认关闭，平时完全不碰网络 */
+  let originalFetch = null;
   function captureVoice() {
+    if (!OPTIONS.captureVoice) return;
     const w = top;
-    const wantPatch = OPTIONS.voice?.includeInner;
-    if (!OPTIONS.captureVoice && !wantPatch) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
+    originalFetch = w.fetch;
     const original = w.fetch;
     const wrapped = async function (input, init) {
-      const url = String(typeof input === 'string' ? input : input?.url || '');
-      let payload = init, voicing = false;
+      const response = await original.call(this, input, init);
       try {
+        const url = String(typeof input === 'string' ? input : input?.url || '');
         if (isVoicing(url, init?.body)) {
-          voicing = true;
-          const body = String(init.body);
-          const next = patchVoicePrompt(body);
-          if (next !== body) {
-            payload = { ...init, body: next };
-            log('配音提示词已改：心声也会被要求输出');
-          } else if (!body.includes(ALLOW_CLAUSE)) {
-            log('配音提示词里没找到那句“心理描写…不要”，插件可能改写了，未修改');
-          }
-        }
-      } catch { /* 忽略 */ }
-      const response = await original.call(this, input, payload);
-      try {
-        if (voicing && OPTIONS.captureVoice) {
           response.clone().text().then(text => {
             const answer = readAnswer(text);
             if (!answer.trim()) return;
-            const story = formatBody(payload?.body ?? init?.body);
-            const report = '【发给模型的这段正文】\n' + story + '\n\n【模型返回】\n' + answer;
+            const report = '【发给模型的这段正文】\n' + formatBody(init.body) + '\n\n【模型返回】\n' + answer;
             w.__stipnLastVoice = report;
             console.info(TAG + '\n' + report);
             showCatch(report);
@@ -975,6 +944,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     let tries = 0;
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
+      injectCSS();                                   // 一开始 head 还没解析出来时，这里补上
       if (!observe() && tries++ < 100) return setTimeout(boot, 100);
       pass(true);
       setTimeout(() => pass(true), 400);
@@ -1007,6 +977,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         else delete top.stIphonie;
       }
     } catch { /* 忽略 */ }
+    // 抓包时包过 fetch 的话，还原回去（关掉之后不能再动网络）
+    try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
   }

@@ -1,12 +1,12 @@
 ﻿{
-  "version": "1.3.1",
+  "version": "1.4.0",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
-    "性能：DOM 那遍只处理变更过的楼层（dirty set + 80ms 节流），单层更新不再全量重扫",
-    "性能：原始正文每层只取一次；公开接口的索引改增量更新；window.stIphonie 兼容层加缓存",
-    "修正：切聊天后读到的还是旧 chat 数组（音源/引号判断可能串楼）",
-    "修正：停用补丁时把 window.stIphonie 还原，不留空壳"
+    "移除：不再改写「回复后单独配音」的请求（提示词由用户在预设里自己写）",
+    "默认不再包 fetch；只有排查开关 captureVoice 打开时才临时包一层，停用时还原",
+    "修正：head 尚未解析时注入 CSS 会抛错",
+    "性能：DOM 那遍只处理变更楼层；索引增量更新；兼容层加缓存"
   ]
 }
