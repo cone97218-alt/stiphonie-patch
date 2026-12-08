@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.17.0';
+  const VERSION = '1.17.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -515,6 +515,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       语音索引: proto ? '扩展自己的 protocol.js' : '内置简化判断',
       有语音的楼层: getVoicedFloors().length,
       隐藏层配音: OPTIONS.hiddenVoice?.enabled !== false,
+      修复过的标签: repairCount,
       待恢复的隐藏: recGet(),
     };
     console.info(TAG + ' 自检', info);
@@ -573,29 +574,39 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    *    这里认出这种文本，按里面的属性把真正的按钮重新建出来
    *    （正文 mes 是好的，坏的只是显示）。
    * ------------------------------------------------------------------ */
-  const LEAK = /span class="sttts-(sound|bgm|utterance)"/;
+  let repairCount = 0;
 
   function repairLeaked(mes) {
     if (OPTIONS.repairTags === false) return false;
     if (!mes) return false;
     const box = mes.querySelector('.mes_text');
     if (!box) return false;
-    if (!String(box.textContent || '').includes('span class="sttts-')) return false;
+    const raw = String(box.textContent || '');
+    if (!LEAK_ANY.test(raw)) return false;
     const nodes = [];
     try {
       const walker = doc.createTreeWalker(box, 4);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (LEAK.test(n.nodeValue || '')) nodes.push(n);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (LEAK_ANY.test(n.nodeValue || '')) nodes.push(n);
     } catch { return false; }
     if (!nodes.length) return false;
+    let fixed = 0;
     for (const node of nodes) {
-      try { node.replaceWith(chipFragment(String(node.nodeValue || ''))); } catch { /* 忽略 */ }
+      try {
+        const frag = chipFragment(String(node.nodeValue || ''));
+        if (frag.querySelector('button')) { node.replaceWith(frag); fixed++; }
+      } catch { /* 忽略 */ }
     }
-    log('修好了被吃掉尖括号的标签', nodes.length);
-    return true;
+    if (fixed) { repairCount += fixed; log('修好了被吃掉尖括号的标签', fixed); }
+    return fixed > 0;
   }
 
+  /** 检测：不一定是 <span>，也可能是被转义过的 &lt;span，甚至尖括号全没了 */
+  const LEAK_ANY = /sttts-(?:sound|bgm|utterance|pic|phone-note)["']?/;
+
   /** 把一串被剥掉 < > 的标签文本，按里面的属性重建回真正的元素 */
-  function chipFragment(text) {
+  function chipFragment(input) {
+    // 统一成“没有尖括号”的形状再解析
+    const text = String(input ?? '').replace(/&lt;/g, '').replace(/&gt;/g, '').replace(/[<>]/g, '');
     const frag = doc.createDocumentFragment();
     const re = /span class="sttts-(sound|bgm)"([\s\S]*?)\/button\s*\/span/g;
     let last = 0, m;
@@ -1227,6 +1238,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'其他', path:'repairTags', label:'修复被吃掉的标签', type:'switch', hint:'有的美化卡会把渲染结果里的 < > 删掉；开了就把那些按钮按原样重建回来'},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求的正文和模型返回贴到页面底部，排错用"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
+    {tab:'其他', action:'repair', label:'立即修复一遍', type:'button', hint:"把整本聊天的楼层过一遍，重建被吃掉的标签，并告诉你修好了几处"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
   ];
   const PANEL_CSS_ID = 'stipn-panel-css';
@@ -1276,7 +1288,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function afterPanelChange(path) {
     try {
       if (String(path).startsWith('waves.')) { removeCSS(); injectCSS(); }
-      if (/^(waves|tools|hiddenVoice)\./.test(path)) { needsFull = true; pass(true); }
+      if (/^(waves|tools|hiddenVoice)\./.test(path) || path === 'repairTags') { needsFull = true; pass(true); }
       // 已经开着的菜单也跟着变（不用等下次点开）
       if (path === 'tools.hideDrawInMenu') {
         for (const el of doc.body?.children || []) if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
@@ -1487,6 +1499,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           afterPanelChange(item.path);
         },
         run(item) {
+          if (item.action === 'repair') {
+            const before = repairCount;
+            needsFull = true; pass(true);
+            const n = repairCount - before;
+            try { top.toastr?.info?.(n ? `修好了 ${n} 处` : '没发现需要修复的标签', '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
+            return;
+          }
           if (item.action === 'gd') { const n = addGdSource(); top.toastr?.info?.(n ? '已添加，刷新页面后出现在音源列表' : '已经加过了', '小手机·补丁'); }
           else if (item.action === 'diagnose') diagnose();
         },
