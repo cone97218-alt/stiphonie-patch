@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.18.1';
+  const VERSION = '1.18.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -513,9 +513,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           }
         } catch { /* 忽略 */ }
       }
+      const src = String(liveCtx()?.chat?.[id]?.mes ?? '');
+      const srcTag = /<(?:sfx|ambience|bgm)\b/i.test(src) || SPAN_OK.test(src);
+      const srcBare = BARE_TAG.test(src);
       lines.push('第 ' + id + ' 楼：' + (bare ? 'DOM 里已经是纯文本' : 'DOM 正常')
         + '（正常按钮 ' + chips + ' 个）'
         + (where ? '\n  坏文字所在容器：' + where : '')
+        + '\n  消息原文：有标签=' + (srcTag ? '是' : '否') + ' 已变纯文本=' + (srcBare ? '是' : '否')
         + (rows.length ? '\n' + rows.join('\n') : '\n  （没有阶段记录：这层可能是缓存重画的）')
         + (domSpan ? '\n  DOM 里还有 sttts 标签' : '')
         + (bare && at >= 0 ? '\n  片段：…' + text.slice(Math.max(0, at - 40), at + 200) + '…' : ''));

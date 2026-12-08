@@ -1,1 +1,1 @@
-{"version":"1.18.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["渲染探针：没抓到阶段记录的楼层会先强制重画一次再记录（重画期间不触发修复，才能看到坏样子）","报告里多两行：这层正常按钮的个数、坏文字所在的容器（例如 DIV.mes_text > P > CODE）"]}
+{"version":"1.18.2","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["渲染探针多一行：直接看消息原文（mes）里是否有那段纯文本，用来判断坏文字是“早就写进正文”还是“渲染时才坏"]}
