@@ -1,1 +1,1 @@
-{"version":"1.8.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["修正：面板底色读酒馆主题时去掉透明度（主题是照片壁纸/透明色也不会看不见）","面板改成毛玻璃：实色底 + backdrop-filter 模糊 + 细边框高光","文字颜色按底色亮度自动选，主题色透明时也不会出现浅底浅字"]}
+{"version":"1.8.2","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["新增：面板标题栏的 ↻ 手动热更新（raw → jsDelivr → fastly → statically，带 cache-buster，绕开 CDN 缓存）","更新后自动重新打开面板，控制台也能用 __stiphoniePatch.hotUpdate()"]}

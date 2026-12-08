@@ -84,7 +84,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.8.1';
+  const VERSION = '1.8.2';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1289,6 +1289,31 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     installFetchHook();
   }
 
+  /** 手动热更新：抓最新脚本就地替换（脚本自己会先 stop 旧版），带 cache-buster 绕开 CDN 缓存 */
+  const PATCH_URLS = [
+    'https://raw.githubusercontent.com/cone97218-alt/stiphonie-patch/main/dist/stiphonie-patch.js',
+    'https://cdn.jsdelivr.net/gh/cone97218-alt/stiphonie-patch@main/dist/stiphonie-patch.js',
+    'https://fastly.jsdelivr.net/gh/cone97218-alt/stiphonie-patch@main/dist/stiphonie-patch.js',
+    'https://cdn.statically.io/gh/cone97218-alt/stiphonie-patch/main/dist/stiphonie-patch.js',
+  ];
+  async function hotUpdate() {
+    const before = VERSION;
+    let code = '', lastError = '';
+    for (const url of PATCH_URLS) {
+      try {
+        const res = await (originalFetch || top.fetch).call(top, url + (url.includes('?') ? '&' : '?') + 'v=' + Date.now(), {cache: 'no-store'});
+        if (!res.ok) throw Error('HTTP ' + res.status);
+        const text = await res.text();
+        if (!/__stiphoniePatch/.test(text) || !/ST-iPhonie/.test(text) || !/const VERSION = '/.test(text)) throw Error('内容不对');
+        code = text;
+        break;
+      } catch (error) { lastError = error?.message || String(error); }
+    }
+    if (!code) throw Error('拉不到最新版（' + (lastError || '网络不通') + '）');
+    new Function(code)();
+    return {before, now: top.__stiphoniePatch?.version || '?'};
+  }
+
   function panelCSS() {
     if (doc.getElementById(PANEL_CSS_ID)) return;
     const style = doc.createElement('style');
@@ -1303,6 +1328,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 .stipn-head{display:flex;align-items:center;gap:8px;padding:12px 14px;font-weight:600;border-bottom:1px solid var(--stipn-line,rgba(255,255,255,.14))}
 .stipn-head small{margin-left:auto;font-weight:400;opacity:.55;font-size:12px}
 .stipn-head button{border:0;background:none;color:inherit;font-size:20px;line-height:1;padding:0 4px;cursor:pointer;opacity:.7}
+.stipn-head .stipn-refresh{font-size:16px;opacity:.65;padding:2px 6px}
+.stipn-head .stipn-refresh[data-busy="1"]{opacity:1;animation:stipn-spin .9s linear infinite}
+@keyframes stipn-spin{to{transform:rotate(360deg)}}
 .stipn-tabs{display:flex;gap:2px;padding:8px 10px 0;flex-wrap:wrap}
 .stipn-tabs button{border:0;background:none;color:inherit;opacity:.55;font:inherit;font-size:13px;padding:5px 10px;border-radius:8px;cursor:pointer}
 .stipn-tabs button[data-on="1"]{opacity:1;background:var(--stipn-chip,rgba(128,128,128,.22))}
@@ -1400,7 +1428,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const {h, createApp, reactive} = Vue;
     const self = {tab: PANEL_TABS[0], open: true, version: VERSION};
     return createApp({
-      data() { return {tab: self.tab, state: reactive(Object.fromEntries(PANEL_ITEMS.filter(i => i.path).map(i => [i.path, getPath(OPTIONS, i.path)])))}; },
+      data() { return {tab: self.tab, busy: false, state: reactive(Object.fromEntries(PANEL_ITEMS.filter(i => i.path).map(i => [i.path, getPath(OPTIONS, i.path)])))}; },
       methods: {
         set(item, value) {
           this.state[item.path] = value;
@@ -1414,6 +1442,18 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         },
         reset() { resetPanel(); for (const i of PANEL_ITEMS) if (i.path) this.state[i.path] = getPath(OPTIONS, i.path); top.toastr?.info?.('已恢复默认', '小手机·补丁'); },
         close() { hidePanel(); },
+        async update() {
+          if (this.busy) return;
+          this.busy = true;
+          try {
+            const {before, now} = await hotUpdate();
+            try { top.toastr?.info?.(now === before ? `已经是最新：v${now}` : `已更新到 v${now}`, '小手机·补丁', {timeOut: 4000}); } catch { /* 忽略 */ }
+            // 新脚本会先停掉旧版（面板跟着关），再打开一次以便看到新版本号
+            setTimeout(() => { try { top.__stiphoniePatch?.openPanel?.(); } catch { /* 忽略 */ } }, 700);
+          } catch (error) {
+            try { top.toastr?.error?.(error.message || '更新失败', '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
+          } finally { this.busy = false; }
+        },
         row(item) {
           const at = this.tab === item.tab;
           if (!at) return null;
@@ -1435,7 +1475,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       render() {
         return h('div', {class: 'stipn-mask', onClick: e => { if (e.target === e.currentTarget) this.close(); }}, [
           h('div', {class: 'stipn-card'}, [
-            h('div', {class: 'stipn-head'}, ['手机补丁', h('small', 'v' + VERSION), h('button', {onClick: () => this.close()}, '×')]),
+            h('div', {class: 'stipn-head'}, [
+              '手机补丁',
+              h('small', 'v' + VERSION),
+              h('button', {class: 'stipn-refresh', type: 'button', title: '检查更新', 'data-busy': this.busy ? '1' : '0', onClick: () => this.update()}, '↻'),
+              h('button', {type: 'button', title: '关闭', onClick: () => this.close()}, '×'),
+            ]),
             h('div', {class: 'stipn-tabs'}, PANEL_TABS.map(t => h('button', {type: 'button', 'data-on': t === this.tab ? '1' : '0', onClick: () => { this.tab = t; }}, t))),
             h('div', {class: 'stipn-body'}, PANEL_ITEMS.map(item => this.row(item)).filter(Boolean)),
             h('div', {class: 'stipn-foot'}, [h('button', {type: 'button', onClick: () => this.reset()}, '恢复默认'), h('button', {type: 'button', onClick: () => this.close()}, '关闭')]),
@@ -1820,7 +1865,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, openPanel, resetPanel, protoReady: () => !!proto };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, fixPreceding, desiredQuotes, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, openPanel, resetPanel, hotUpdate, protoReady: () => !!proto };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
