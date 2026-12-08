@@ -40,13 +40,14 @@
     tools: {
       enabled: true,                          // 把工具按钮收进「⋯ 更多」
       iconScale: 0.8,                         // 收进去以后图标缩小一点
+      hideDrawInMenu: true,                   // 菜单里不显示「生图 / 配图」（含给选中文字生图）
     },
     debug: false,
   };
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.0.0';
+  const VERSION = '1.0.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -259,6 +260,40 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /* ------------------------------------------------------------------ *
+   * ④-2 菜单里屏蔽「生图 / 配图」
+   *      菜单是插件点在按钮上现画的（host-tools.js 的 show()），
+   *      我们改不到它的行，只能在它插进 body 的那一刻把那一行摘掉。
+   * ------------------------------------------------------------------ */
+  const HIDE_ITEMS = [/生图/, /配图/];
+
+  function cleanMenu(menu) {
+    if (!OPTIONS.tools.enabled || !OPTIONS.tools.hideDrawInMenu) return;
+    for (const item of menu.querySelectorAll('button[role="menuitem"]')) {
+      const label = (item.textContent || '').trim();
+      if (!label) continue;
+      if (HIDE_ITEMS.some(re => re.test(label))) {
+        item.remove();
+        log('菜单里摘掉：', label);
+      }
+    }
+  }
+
+  function watchMenus() {
+    if (!OPTIONS.tools.enabled || !OPTIONS.tools.hideDrawInMenu) return;
+    if (!doc.body) return;
+    const mo = new top.MutationObserver(records => {
+      for (const r of records) {
+        for (const node of r.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.classList?.contains('sttts-context-menu')) cleanMenu(node);
+        }
+      }
+    });
+    mo.observe(doc.body, { childList: true });
+    cleanups.push(() => mo.disconnect());
+  }
+
+  /* ------------------------------------------------------------------ *
    * 一次处理：把它们串起来
    * ------------------------------------------------------------------ */
   function pass() {
@@ -312,6 +347,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function start() {
     injectCSS();
     listenEvents();
+    watchMenus();
     let tries = 0;
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
@@ -323,7 +359,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         OPTIONS.waves.enabled && '声波 ' + Math.round(OPTIONS.waves.scale * 100) + '%',
         OPTIONS.quotes.enabled && '引号保留',
         OPTIONS.bilingual.enabled && '双语去重',
-        OPTIONS.tools.enabled && '工具按钮进「更多」',
+        OPTIONS.tools.enabled && ('工具按钮进「更多」' + (OPTIONS.tools.hideDrawInMenu ? '（菜单里去掉生图）' : '')),
       ].filter(Boolean).join(' · '));
       try {
         const seen = top.localStorage.getItem('stipn.patch.version');

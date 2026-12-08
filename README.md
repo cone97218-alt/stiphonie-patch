@@ -7,7 +7,7 @@
 | ① | 正文声波变小、变柔 | 图标 65%，播放时柱子平滑追音量，不再一格一格硬跳 |
 | ② | 保留原文引号 | 原文用 `「」『』""`，显示就还是它们，不再被统一成 `“”` |
 | ③ | 双语去重 | `中文（中文）` 这种重复括号自动去掉；`Hello（你好）` 这种真双语不动 |
-| ④ | 工具按钮归位 | 每层楼右侧的「小手机工具」收进酒馆原生的 `⋯ 更多` 菜单 |
+| ④ | 工具按钮归位 | 每层楼右侧的「小手机工具」收进酒馆原生的 `⋯ 更多` 菜单，并去掉菜单里的「生图 / 配图」 |
 
 > ③ 的**根本解决**在提示词里，不在脚本里。请把 [`docs/预设提示词-双语.md`](docs/预设提示词-双语.md) 里那段加进小手机的语音预设；脚本只负责兜底。
 
@@ -31,7 +31,7 @@
 waves:     { enabled, scale, smoothMs, easing, staggerMs, readyDot, playedLine }
 quotes:    { enabled, keepCurly }
 bilingual: { enabled, dedupeParen }
-tools:     { enabled, iconScale }
+tools:     { enabled, iconScale, hideDrawInMenu }
 debug:     false
 ```
 
@@ -40,6 +40,7 @@ debug:     false
 - `waves.staggerMs`：相邻柱子错开的毫秒。`0` = 完全同步
 - `quotes.keepCurly`：原文就是弯引号时要不要也保持（`false` 会统一成直角引号，一般不用动）
 - `tools.enabled: false`：工具按钮留在原来的位置
+- `tools.hideDrawInMenu: false`：把「生图 / 配图」放回菜单（默认屏蔽）
 
 改完保存脚本、刷新页面生效。
 
