@@ -237,6 +237,24 @@ window.addEventListener('st-iphoni:voice-changed', e => e.detail.mesIds);
 扩展哪天自己实现了这组接口（`typeof api.hasFloorVoice === 'function'`），补丁会自动让位，用它的。
 
 
+## 代码结构与自测
+
+补丁是一个文件（酒馆助手只从一个地址整段拉下来执行），但内部有明确边界：
+
+- **文件头有目录**：① 声波 / ④ 工具按钮 / ④-2 菜单屏蔽 / ④-3 隐藏楼层 / ⑤ 抓配音 / ⑦ 配音补音效 / ⑦-0 剪规则 / ⑧ 音源 / ⑨ 面板 / ⑥ 公开接口。
+- **`@pure-begin` ~ `@pure-end` 是纯函数区**：正则、`readExtras()`、`planExtras()`、规则文案。
+  这一段只吃字符串和普通对象，不碰 DOM / 定时器 / 网络。
+- **报错不静默**：能失败的地方走 `warn()`（控制台 + 抓包框），写回/保存这类关键路径还会弹一次提示
+  （同一处 30 秒内只弹一次）。写回过程的分步结果都在抓包的【写回结果】里。
+
+自测分两层（都在 `demo/`）：
+
+| 脚本 | 跑法 | 覆盖 |
+|---|---|---|
+| `pure-test.js` | `node pure-test.js`，**毫秒级** | 把 `@pure` 区整段抠出来在 Node 里跑：标签解析、插入位置、配乐置顶、幂等、规则占位符 |
+| `*-test.js` | `node extras-row-test.js` 等，需无头 Edge | 真 DOM + 真 fetch：写回落到哪层楼、转述局面、面板交互、抓包内容 |
+| `undefined-check.js` | `node undefined-check.js` | 静态检查「被调用但没有定义」的名字（`queueRender` 那类幽灵调用） |
+
 ## 性能笔记
 
 - DOM 那遍按「变更楼层」处理（MutationObserver 给出脏集合，80ms 节流），不是每次渲染全量重扫；
