@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.5';
+  const VERSION = '1.19.6';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1225,35 +1225,40 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (soundMod?.soundRule || musicMod?.bgmRule) log('已接上插件的音效/配乐规则');
   }
 
-  /** 只在拿不到插件模块时用的兜底（尽量贴近插件原文） */
+  /**
+   * 音效规则：插件那份是写死在 core/sounds.js 里的，设置里改不了；这里用补丁自己的一份**覆盖**它。
+   * 和插件原文的区别只有两处：①标签必须贴在让它成立的那句话后面（补丁就是靠这个把标签写回正文的）
+   * ②名单拆成「氛围音 / 音效」两行，模型更容易照抄。
+   */
   const SOUND_RULE_TEXT = [
     '【音效】正文里可以加氛围音和音效的标签，插件会播放对应的声音，标签本身不显示：',
-    '· 氛围音：场景开始或换场景时，在那段开头写 <ambience>名字</ambience>，会一直循环到下一个氛围音；场景安静下来写 <ambience>停</ambience>。',
-    '· 音效：紧跟在发出声音的那句话后面写 <sfx>名字</sfx>，力度明显时写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>。',
-    '· 一条回复一般 0～4 个，不要每句都加；不要写进台词标签里面。',
-    '· 名字从下面的列表里选：{{名单}}',
+    '· 氛围音：场景开始或换场景时，在那段开头写 <ambience>名字</ambience>，会一直循环到下一个氛围音；场景安静下来写 <ambience>停</ambience>。场景没变就不要再写。',
+    '· 音效：紧跟在那句让它成立的话后面写 <sfx>名字</sfx>，力度明显时写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>。',
+    '· 标签就写在那句话的后面（同一行的行尾，或者紧接的下一行），不要攒到最后集中写。',
+    '· 只给真正听得见、对气氛有用的声音配音效，一条回复一般 0～4 个，不要每句都加；不要写进台词标签里面。',
+    '· 名字从下面的列表里选：',
+    '  氛围音：{{氛围音}}',
+    '  音效：{{音效}}',
   ].join('\n');
   const BGM_RULE_TEXT = [
     '在正文最开头单独一行写 <bgm>歌名 - 歌手</bgm>，歌名和歌手写原文（方便搜到）。场景和情绪没变时不写，继续放上一首。',
   ].join('\n');
-  const flattenNames = names => {
-    const all = names ? [...(names.ambience || []), ...(names.sfx || [])].slice(0, 160) : [];
-    return all.join('、');
-  };
-  const fillRule = (custom, fallback, names) => {
-    const text = String(custom ?? '').trim() || fallback;
-    const list = flattenNames(names);
-    // 一个名字都没有时，整行「名字从下面的列表里选：」删掉，别留一个空冒号
-    return text.split('\n').filter(line => list || !line.includes('{{名单}}')).join('\n').replaceAll('{{名单}}', list);
-  };
 
-  /** 用插件自己的规则文字（拿不到模块才退回内置文案） */
-  function pluginSoundRule(names) {
-    try {
-      const text = soundMod?.soundRule?.({names: names || {sfx: [], ambience: []}, generate: false, now: ''});
-      if (text) return text;
-    } catch { /* 忽略 */ }
-    return fillRule('', SOUND_RULE_TEXT, names);
+  /** 把 {{氛围音}} / {{音效}} 换成音效库里真实的名字（一个名字都没有时，连标题行一起删掉） */
+  function fillSoundRule(names) {
+    const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
+    return SOUND_RULE_TEXT.split('\n').map(line => {
+      if (line.includes('{{氛围音}}')) return amb ? line.replace('{{氛围音}}', amb) : '';
+      if (line.includes('{{音效}}')) return sfx ? line.replace('{{音效}}', sfx) : '';
+      if (line.includes('名字从下面的列表里选') && !amb && !sfx) return '';
+      return line;
+    }).filter(line => line !== '').join('\n');
+  }
+  const fillRule = (custom, fallback) => String(custom ?? '').trim() || fallback;
+
+  /** 音效规则用补丁这一份（覆盖插件的）；配乐规则仍然用插件自己的（设置里能改） */
+  function patchSoundRule(names) {
+    return fillSoundRule(names);
   }
   function pluginBgmRule(s) {
     try {
@@ -1261,7 +1266,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const text = musicMod?.bgmRule?.(s.music, {prompts: s.promptRules || {}, recent: [], library: [], user});
       if (text) return text;
     } catch { /* 忽略 */ }
-    return fillRule('', BGM_RULE_TEXT, null);
+    return fillRule('', BGM_RULE_TEXT);
   }
 
   /** 这次配音要额外写给模型的两段规则（跟着插件里的开关：正文音效 / 背景音乐） */
@@ -1290,7 +1295,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const nameCount = wantSounds ? '音效名单 ' + ((names?.sfx?.length || 0) + (names?.ambience?.length || 0)) + ' 个' : '';
     extrasNote = '这次补的是 ' + ok + '（' + [nameCount, ...notes.filter(Boolean)].filter(Boolean).join('；') + '）';
     const out = ['【另外两件事：只写标签，不写正文】', '标签紧跟在让它成立的那句话后面（排在同一句的行尾，或紧接的下一行都行），不要集中堆在最后；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
-    if (wantSounds) out.push('', pluginSoundRule(names));
+    if (wantSounds) out.push('', patchSoundRule(names));
     if (wantBgm) out.push('', pluginBgmRule(s));
     return out.filter(Boolean).join('\n');
   }
@@ -1553,36 +1558,66 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     luoyueSource('ly-netease', '落月API · 网易云', 'netease', 3),
   ];
 
-  function seedMusicSource() {
-    if (OPTIONS.defaultSource?.enabled === false) return false;
+  const ALL_SOURCES = () => [...LUOYUE_SOURCES, ...GD_SOURCES];
+
+  /**
+   * 写进 ST 存的设置（ctx.extensionSettings）。扩展在下一次 enable 时会读回来，
+   * 所以**刷新一次页面**才一定出现在「设置 → 音乐」的音源列表里。
+   * 注意：扩展运行中的那份设置是它自己的副本，这里改了它当场看不见（下面 seedLive 修这个）。
+   */
+  function seedMusicSource(quiet) {
+    if (OPTIONS.defaultSource?.enabled === false) return 0;
     let added = 0;
     try {
       const music = ttsSettings()?.music;
-      if (!music || !Array.isArray(music.sources)) return false;
+      if (!music || !Array.isArray(music.sources)) return 0;
       // 落月放在前面：GD 的搜索接口坏了先试能用的那个
       for (const src of LUOYUE_SOURCES) {
         if (music.sources.some(x => x?.id === src.id)) continue;
-        try { if (top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
+        try { if (!quiet && top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
         music.sources.unshift({...src});
         try { top.localStorage.setItem('stipn.gdSource.' + src.id, '1'); } catch { /* 忽略 */ }
         added++;
       }
       for (const src of GD_SOURCES) {
         if (music.sources.some(x => x?.id === src.id)) continue;
-        try { if (top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
+        try { if (!quiet && top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
         music.sources.push({...src});
         try { top.localStorage.setItem('stipn.gdSource.' + src.id, '1'); } catch { /* 忽略 */ }
         added++;
       }
-      if (!added) return false;
+      if (!added) return 0;
       Promise.resolve(liveCtx()?.saveSettingsDebounced?.()).catch(() => { /* 存不上就下次 */ });
-      setTimeout(() => { try { top.toastr?.info?.(`已加入 ${added} 条默认音源（落月API / GD音乐台，设置 → 音乐，刷新一次可见）`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
+      return added;
+    } catch { return 0; }
+  }
+
+  /** 手机面板开着的时候，借扩展自己的设置接口存一次：不用刷新页面就能生效 */
+  function seedLive() {
+    try {
+      const frame = doc.querySelector('#sttts-panel iframe');
+      const win = frame?.contentWindow;
+      if (!win || !top.__stIphoniePanelBridge?.connect) return false;
+      const api = win.eval('parent.__stIphoniePanelBridge.connect(window)');
+      const state = api?.getState?.();
+      if (!state?.music) return false;
+      const have = new Set((state.music.sources || []).map(x => x?.id));
+      const add = ALL_SOURCES().filter(s => !have.has(s.id));
+      if (!add.length) return true;
+      state.music = {...state.music, sources: [...add, ...(state.music.sources || [])]};
+      api.save(state);
       return true;
     } catch { return false; }
   }
+
+  /** 音源列表里现在有几条（数 ST 存的那份，够判断了） */
+  function sourceCount() {
+    try { return new Set([...(ttsSettings()?.music?.sources || []), ...ALL_SOURCES()].map(x => x?.id)).size; } catch { return 0; }
+  }
+
   const addGdSource = () => {
-    for (const src of [...LUOYUE_SOURCES, ...GD_SOURCES]) { try { top.localStorage.removeItem('stipn.gdSource.' + src.id); } catch { /* 忽略 */ } }
-    return seedMusicSource();
+    for (const src of ALL_SOURCES()) { try { top.localStorage.removeItem('stipn.gdSource.' + src.id); } catch { /* 忽略 */ } }
+    return seedMusicSource(false);
   };
 
   /* ------------------------------------------------------------------ *
@@ -1895,7 +1930,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             try { top.toastr?.info?.(n ? `修好了 ${n} 处${off}` : '没发现需要修复的标签' + off, '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
             return;
           }
-          if (item.action === 'gd') { const n = addGdSource(); top.toastr?.info?.(n ? '已添加，刷新页面后出现在音源列表' : '已经加过了', '小手机·补丁'); }
+          if (item.action === 'gd') {
+            const n = addGdSource();
+            const live = seedLive();
+            const total = sourceCount();
+            top.toastr?.info?.(live
+              ? `音源已就位，共 ${total} 条（设置 → 音乐 里能看到）`
+              : `已写入 ${n} 条（共 ${total} 条），马上刷新页面让扩展读进去…`, '小手机·补丁', {timeOut: 5000});
+            if (!live) setTimeout(() => { try { top.location.reload(); } catch { /* 忽略 */ } }, 1600);
+          }
           else if (item.action === 'diagnose') diagnose();
         },
         reset() { resetPanel(); for (const i of PANEL_ITEMS) if (i.path) this.state[i.path] = getPath(OPTIONS, i.path); top.toastr?.info?.('已恢复默认', '小手机·补丁'); },
@@ -2339,8 +2382,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     watchMenus();
     installHiddenVoice();
     installFetchHook();
-    seedMusicSource();
-    setTimeout(seedMusicSource, 4000);        // 插件设置可能还没加载好，再试一次
+    const seeded = seedMusicSource(false);
+    seedLive();
+    if (seeded) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
+    setTimeout(() => { if (seedMusicSource(false)) seedLive(); }, 4000);   // 插件设置可能还没加载好，再试一次
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     loadCoreRules();
     installStageProbe();
