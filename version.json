@@ -1,1 +1,1 @@
-{"version":"1.16.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["不再自己重写规则：音效/配乐规则改用插件自己的 soundRule() / bgmRule()（动态 import core/sounds.js、core/music.js），和设置里能编辑的那份完全一致","面板里那两栏改成「附加说明」，留空不加；主规则请去插件的系统提示词 / 音乐设置里改","拿不到插件模块时才退回内置文案"]}
+{"version":"1.16.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["删除面板「注入」里的两块「附加说明」输入框（规则已完全复用插件的，不再需要第二份）","配音请求里只放插件自己的音效/配乐规则；拿不到插件模块时才用内置文案兜底"]}
