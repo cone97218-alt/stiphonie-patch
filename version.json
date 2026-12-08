@@ -1,1 +1,1 @@
-{"version":"1.12.0","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["面板：Tab「配音」改名「注入」（这一组就是提示词注入）","删除中间层开关「配音时补写标签」（它只管下面两项，容易误以为是手动配音的总开关）","标题：正文里不写标签 → 正文不写音效配乐；正文只留故事 → 连别的规则一起剪","每一项加了悬停说明"]}
+{"version":"1.12.1","date":"2026-12-09","requires":"ST-iPhonie 1.0.x（SillyTavern 1.13.2+）","file":"dist/stiphonie-patch.js","notes":["热更新加了一条不走 CDN 缓存的源：GitHub contents 接口（api.github.com，base64）","所有源都只有旧版时提示「CDN 还没同步」，不再当成更新失败","原来只有 raw 能拿到新版（jsDelivr 的 @main 会卡在几小时前），现在不会了"]}

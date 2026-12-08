@@ -150,7 +150,7 @@ debug:     false
 - 「恢复默认」把面板里所有项清回出厂值。
 - 不想用面板也可以照旧改脚本顶部的 `OPTIONS`（面板里的值优先）。
 - 控制台：`__stiphoniePatch.openPanel()` 可以直接打开面板。
-- 标题栏的 **↻** 是手动热更新：绕过 CDN 缓存去拉最新脚本并就地替换（拉不到会有提示）。
+- 标题栏的 **↻** 是手动热更新：并行去 raw / GitHub contents 接口 / 三个 jsDelivr 镜像取，挑版本号最高的那份替换（GitHub 接口不走 CDN 缓存，最可靠）。只拿到旧版时会提示“CDN 还没同步”，不会报错也不会降级。
   
 > 推送后马上刷新却还是旧版，通常是 CDN 缓存：`raw.githubusercontent.com` 约 5 分钟、jsDelivr `@main` 最长 12 小时。点一下 ↻ 就绕过去了。
 

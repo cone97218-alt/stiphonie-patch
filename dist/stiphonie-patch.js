@@ -69,7 +69,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.12.0';
+  const VERSION = '1.12.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1051,8 +1051,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /** 手动热更新：抓最新脚本就地替换（脚本自己会先 stop 旧版），带 cache-buster 绕开 CDN 缓存 */
+  // api: GitHub 的 contents 接口不走 CDN 缓存，永远是最新提交（返回 base64）
   const PATCH_URLS = [
     'https://raw.githubusercontent.com/cone97218-alt/stiphonie-patch/main/dist/stiphonie-patch.js',
+    {url: 'https://api.github.com/repos/cone97218-alt/stiphonie-patch/contents/dist/stiphonie-patch.js?ref=main', api: true},
     'https://cdn.jsdelivr.net/gh/cone97218-alt/stiphonie-patch@main/dist/stiphonie-patch.js',
     'https://fastly.jsdelivr.net/gh/cone97218-alt/stiphonie-patch@main/dist/stiphonie-patch.js',
     'https://cdn.statically.io/gh/cone97218-alt/stiphonie-patch/main/dist/stiphonie-patch.js',
@@ -1065,15 +1067,28 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
     return false;
   }
-  /** 手动热更新：几个源并行取，挑版本号最高的那份就地替换（CDN 之间不同步也不会拿到旧的） */
+  /** base64 的 UTF-8 文本（GitHub contents 接口给的就是这个） */
+  function b64Text(value) {
+    try {
+      const bytes = Uint8Array.from(top.atob(String(value || '').replace(/\s+/g, '')), c => c.charCodeAt(0));
+      return new TextDecoder('utf-8').decode(bytes);
+    } catch { return ''; }
+  }
+  /** 几个源并行取，挑版本号最高的那份就地替换（CDN 之间不同步也不会拿到旧的） */
   async function hotUpdate() {
     const before = VERSION;
     const got = [];
-    await Promise.all(PATCH_URLS.map(async url => {
+    await Promise.all(PATCH_URLS.map(async src => {
+      const url = typeof src === 'string' ? src : src.url;
       try {
+        // 加时间戳 + no-store：尽量绕开浏览器和 CDN 的缓存
         const res = await (originalFetch || top.fetch).call(top, url + (url.includes('?') ? '&' : '?') + 'v=' + Date.now(), {cache: 'no-store'});
         if (!res.ok) throw Error('HTTP ' + res.status);
-        const text = await res.text();
+        let text;
+        if (typeof src === 'object' && src.api) {
+          const json = await res.json();
+          text = b64Text(json?.content);
+        } else text = await res.text();
         if (!/__stiphoniePatch/.test(text) || !/ST-iPhonie/.test(text)) throw Error('内容不对');
         const v = patchVersionOf(text);
         if (!v) throw Error('没有版本号');
@@ -1084,11 +1099,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     got.sort((a, b) => (isNewer(a.v, b.v) ? -1 : isNewer(b.v, a.v) ? 1 : 0));
     const best = got[0];
     if (!isNewer(best.v, before)) {
-      if (best.v === before) return {before, now: before};
-      throw Error(`远端只有 v${best.v}，比当前 v${before} 旧`);
+      if (best.v === before) return {before, now: before, stale: false};
+      // 全部源都比本地旧：几乎都是 CDN 还没同步，不是“推送失败”
+      return {before, now: before, stale: true, seen: best.v};
     }
     new Function(best.text)();
-    return {before, now: top.__stiphoniePatch?.version || best.v};
+    return {before, now: top.__stiphoniePatch?.version || best.v, stale: false};
   }
 
   function panelCSS() {
@@ -1232,7 +1248,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           if (this.busy) return;
           this.busy = true;
           try {
-            const {before, now} = await hotUpdate();
+            const {before, now, stale, seen} = await hotUpdate();
+            if (stale) {
+              try { top.toastr?.warning?.(`CDN 还没同步（只拿到 v${seen}，当前 v${before}），等一两分钟再点一次`, '小手机·补丁', {timeOut: 7000}); } catch { /* 忽略 */ }
+              return;
+            }
             try { top.toastr?.info?.(now === before ? `已经是最新：v${now}` : `已更新到 v${now}`, '小手机·补丁', {timeOut: 4000}); } catch { /* 忽略 */ }
             // 新脚本会先停掉旧版（面板跟着关），再打开一次以便看到新版本号
             setTimeout(() => { try { top.__stiphoniePatch?.openPanel?.(); } catch { /* 忽略 */ } }, 700);
