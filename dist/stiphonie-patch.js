@@ -54,7 +54,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.4.0';
+  const VERSION = '1.4.1';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -474,12 +474,16 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   const markFloor = id => { if (Number.isFinite(id)) dirtyFloors.add(id); };
 
-  /** 一条 DOM 变动属于哪一层楼（自己改文本节点的那批不算，免得自己触发自己） */
+  /** 一条 DOM 变动属于哪一层楼（我们自己造成的变动不算，免得自己触发自己） */
   function floorOfMutation(record) {
     try {
       const target = record.target;
       if (!target || target.nodeType !== 1) return null;
-      if (target.closest('.sttts-utterance')) return null;      // 我们自己改的译文/声波
+      if (target.closest('.sttts-utterance')) return null;      // 我们改的译文/声波
+      for (const n of record.addedNodes || []) {
+        // 我们刚搬进「更多」的那个按钮（插件新加的没有这个 class，不会被漏掉）
+        if (n.nodeType === 1 && n.matches?.('[data-sttts-tools].stipn-in-extra')) return null;
+      }
       return target.closest('.mes[mesid]');
     } catch { return null; }
   }
