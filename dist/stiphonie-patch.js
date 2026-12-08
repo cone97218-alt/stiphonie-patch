@@ -70,7 +70,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.19.6';
+  const VERSION = '1.19.7';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1226,16 +1226,17 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /**
-   * 音效规则：插件那份是写死在 core/sounds.js 里的，设置里改不了；这里用补丁自己的一份**覆盖**它。
-   * 和插件原文的区别只有两处：①标签必须贴在让它成立的那句话后面（补丁就是靠这个把标签写回正文的）
-   * ②名单拆成「氛围音 / 音效」两行，模型更容易照抄。
+   * 音效规则：插件那份写死在 core/sounds.js 里，设置里改不了；补丁自带一份**覆盖**它。
+   * 关键：这次请求是**单独的一次异步调用**，模型不重写正文，只输出台词行 + 标签，
+   * 所以不能说“贴在正文那句话后面”——它得先把那句原文**照抄一遍**当锚点，
+   * 补丁再拿这句原文回正文里找位置插入（commitExtras 就是这么干的）。
    */
   const SOUND_RULE_TEXT = [
-    '【音效】正文里可以加氛围音和音效的标签，插件会播放对应的声音，标签本身不显示：',
-    '· 氛围音：场景开始或换场景时，在那段开头写 <ambience>名字</ambience>，会一直循环到下一个氛围音；场景安静下来写 <ambience>停</ambience>。场景没变就不要再写。',
-    '· 音效：紧跟在那句让它成立的话后面写 <sfx>名字</sfx>，力度明显时写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>。',
-    '· 标签就写在那句话的后面（同一行的行尾，或者紧接的下一行），不要攒到最后集中写。',
-    '· 只给真正听得见、对气氛有用的声音配音效，一条回复一般 0～4 个，不要每句都加；不要写进台词标签里面。',
+    '【音效】这次只输出「原话 ⇒ 内容」这样的行，不要重写正文。插件按你抄的原话把标签放回正文，标签本身不显示：',
+    '· 跟着某句台词发生的声音：直接接在那一行台词后面，例：「门开了」 ⇒ “门开了”<tts>…</tts><sfx>开门</sfx>',
+    '· 旁白里的声音：另起一行，原话照抄正文里那一句（一字不差，不要改写、不要缩到认不出来），例：他推开门，湿冷的风灌了进来。 ⇒ <sfx>开门</sfx>',
+    '· 氛围音：同样用「原话 ⇒ <ambience>名字</ambience>」写在场景开始的那一句上，会一直循环到下一个氛围音；场景安静下来写 <ambience>停</ambience>。场景没变就不要再写。',
+    '· 力度明显时写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>；一条回复一般 0～4 个，一句一行，不要写进台词标签里面。',
     '· 名字从下面的列表里选：',
     '  氛围音：{{氛围音}}',
     '  音效：{{音效}}',
@@ -1294,7 +1295,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const ok = [wantSounds && '音效', wantBgm && '配乐'].filter(Boolean).join(' + ');
     const nameCount = wantSounds ? '音效名单 ' + ((names?.sfx?.length || 0) + (names?.ambience?.length || 0)) + ' 个' : '';
     extrasNote = '这次补的是 ' + ok + '（' + [nameCount, ...notes.filter(Boolean)].filter(Boolean).join('；') + '）';
-    const out = ['【另外两件事：只写标签，不写正文】', '标签紧跟在让它成立的那句话后面（排在同一句的行尾，或紧接的下一行都行），不要集中堆在最后；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
+    const out = ['【另外两件事：只写标签，不写正文】', '每个标签都写成「原话 ⇒ 内容」：跟着台词的接在那行台词后面，旁白的另起一行、原话照抄正文；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
     if (wantSounds) out.push('', patchSoundRule(names));
     if (wantBgm) out.push('', pluginBgmRule(s));
     return out.filter(Boolean).join('\n');
@@ -1409,12 +1410,20 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const m = /^\s*(?:[-*•·]|\d+[.、)）])?\s*(.+?)\s*(?:⇒|=>|→|➡)\s*(.+?)\s*$/.exec(line);
       if (m) {
         const said = m[1].replace(/^[“"「『‘'\s]+|[”"」』’'\s]+$/g, '').trim();
-        // 配音那条后面可能也跟了音效标签，写正文本体时要去掉
-        const voiced = m[2].replace(NO_TAG, '').trim();
-        const row = {said, voiced};
-        rows.push(row);
-        for (const t of line.matchAll(SND_TAG)) push(t[0], said, row);
-        anchor = {said, n: normText(said), row};
+        const right = m[2].trim();
+        // 右边有台词标签的才是配音行（插件的 voicedRows 也是这么判的）
+        if (/<\/?(?:i-tts|tts)\b/i.test(right)) {
+          // 配音行后面可能也跟了音效标签，写正文时要去掉（插件会自己把这一行整体换进正文）
+          const voiced = right.replace(NO_TAG, '').trim();
+          const row = {said, voiced};
+          rows.push(row);
+          for (const t of line.matchAll(SND_TAG)) push(t[0], said, row);
+          anchor = {said, n: normText(said), row};
+        } else {
+          // 声音行：`原话 ⇒ <sfx>名字</sfx>`，原话是正文里那一句，补丁照着它回正文找位置
+          for (const t of right.matchAll(SND_TAG)) push(t[0], said, null);
+          anchor = {said, n: normText(said), row: null};
+        }
         continue;
       }
       const tags = [...line.matchAll(SND_TAG)];
