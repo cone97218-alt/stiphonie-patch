@@ -45,7 +45,6 @@
     // 手动配音（回复后单独配音 / 整楼生成语音）时，把「正文音效」「背景音乐」的规则
     // 一起补进那一次请求，并把模型写的 <sfx>/<ambience>/<bgm> 写回正文
     voiceExtras: {
-      enabled: true,
       sounds: true,                           // 音效库开着时才补（设置 → 音效 → 正文音效）
       bgm: true,                              // 背景音乐没关时才补（设置 → 音乐）
     },
@@ -70,7 +69,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.11.1';
+  const VERSION = '1.12.0';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -642,7 +641,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   let originalFetch = null;
   function installFetchHook() {
     const w = top;
-    const wantExtras = OPTIONS.voiceExtras?.enabled !== false && (OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false);
+    const wantExtras = OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false;
     const wantStrip = OPTIONS.storyPrompt?.strip !== false;
     if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
@@ -701,7 +700,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   const BGM_TAG = /<bgm\b[^>]*>([^<>]{1,200}?)<\/bgm\s*>/gi;
   let packNames = null, extrasJob = null;
 
-  const extrasOn = () => OPTIONS.voiceExtras?.enabled !== false;
   const normText = v => String(v ?? '').replace(/[“”「」『』"'\s]/g, '').replace(/[。！？!?…~～，,、.]+$/g, '');
 
   /** 自带音效包的名字（只取一次，缓存在 localStorage；拿不到就不列名单） */
@@ -725,7 +723,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   /** 这次配音要额外写给模型的两段规则（跟着插件里的开关：正文音效 / 背景音乐） */
   function extrasRules(names) {
-    if (!extrasOn()) return '';
     const s = ttsSettings() || {};
     // 这层楼正文里已经有标签了（内联模式写过了）就不再补，免得写两遍
     const body = String(liveCtx()?.chat?.[voiceFloor()]?.mes ?? '');
@@ -859,7 +856,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   function maybeExtras(answer) {
-    if (!extrasOn()) return;
     const {rows, sounds, bgm} = readExtras(answer);
     if (!sounds.length && !bgm) return;
     const floor = voiceFloor();
@@ -964,7 +960,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 出厂值：面板只存“和它不一样”的项 */
   const PANEL_DEFAULTS = JSON.parse(JSON.stringify(OPTIONS));
   const WAND_ID = 'stipn-wand-entry';
-  const PANEL_TABS = ['外观', '菜单', '隐藏楼层', '配音', '音乐', '其他'];
+  const PANEL_TABS = ['外观', '菜单', '隐藏楼层', '注入', '音乐', '其他'];
   // parent：总开关关掉时，这一项变灰不可点
   const PANEL_ITEMS = [
     {tab:'外观', path:'waves.enabled', label:'接管声波', type:'switch'},
@@ -980,11 +976,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'补丁接管隐藏楼', type:'switch'},
     {tab:'隐藏楼层', path:'hiddenVoice.write', label:'允许生成配音', type:'switch', parent:'hiddenVoice.enabled'},
     {tab:'隐藏楼层', path:'hiddenVoice.render', label:'重画楼里的标签', type:'switch', parent:'hiddenVoice.enabled'},
-    {tab:'配音', path:'voiceExtras.enabled', label:'配音时补写标签', type:'switch'},
-    {tab:'配音', path:'voiceExtras.sounds', label:'补音效', type:'switch', parent:'voiceExtras.enabled', need:'sounds'},
-    {tab:'配音', path:'voiceExtras.bgm', label:'补配乐', type:'switch', parent:'voiceExtras.enabled', need:'bgm'},
-    {tab:'配音', path:'storyPrompt.strip', label:'正文里不写标签', type:'switch'},
-    {tab:'配音', path:'storyPrompt.all', label:'正文只留故事', type:'switch', parent:'storyPrompt.strip'},
+    {tab:'注入', path:'voiceExtras.sounds', label:'配音时补音效', type:'switch', need:'sounds', hint:'手动配音那一次请求里加音效规则，写回的 <sfx>/<ambience> 插在对应台词后面'},
+    {tab:'注入', path:'voiceExtras.bgm', label:'配音时补配乐', type:'switch', need:'bgm', hint:'手动配音那一次请求里加配乐规则，写回的 <bgm> 放正文最前面'},
+    {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
+    {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch'},
     {tab:'音乐', action:'gd', label:'重新添加 GD 音乐台', type:'button', parent:'defaultSource.enabled'},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch'},
@@ -1253,13 +1248,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           const offPlugin = !!item.need && !(PLUGIN_NEED[item.need]?.() ?? true);
           const off = offParent || offPlugin;
           const cls = 'stipn-row' + (off ? ' stipn-off' : '');
-          const hint = offPlugin ? (NEED_HINT[item.need] || '') : '';
+          const hint = (offPlugin ? (NEED_HINT[item.need] || '') : '') || item.hint || '';
           if (item.type === 'button') {
             return h('div', {class: cls, title: hint, onClick: () => { if (!off) this.run(item); }}, [h('span', {class: 'stipn-name'}, item.label), h('span', {class: 'stipn-val'}, '›')]);
           }
           const value = this.state[item.path];
           if (item.type === 'color') {
-            return h('label', {class: cls}, [
+            return h('label', {class: cls, title: hint}, [
               h('span', {class: 'stipn-name'}, item.label),
               h('span', {class: 'stipn-val'}, value ? value : '跟主题'),
               h('input', {
@@ -1274,7 +1269,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             ]);
           }
           if (item.type === 'range') {
-            return h('label', {class: cls}, [
+            return h('label', {class: cls, title: hint}, [
               h('span', {class: 'stipn-name'}, item.label),
               h('input', {type: 'range', min: item.min, max: item.max, step: item.step, value, disabled: off, onInput: e => this.set(item, Number(e.target.value))}),
               h('span', {class: 'stipn-val'}, String(value) + (item.unit || '')),
