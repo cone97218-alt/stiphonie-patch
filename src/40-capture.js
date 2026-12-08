@@ -67,6 +67,20 @@
         copy.type = 'button';
         copy.textContent = '复制';
         copy.style.cssText = btnStyle;
+        // 不想再看到这个框：就在框上一下关掉「抓配音请求」，不用回去翻面板
+        const stopCapture = doc.createElement('button');
+        stopCapture.type = 'button';
+        stopCapture.setAttribute('data-stop', '');
+        stopCapture.textContent = '关掉抓取';
+        stopCapture.title = '关掉「抓配音请求」，以后不再弹这个框（要用时去 其他 → 抓配音请求 再打开）';
+        stopCapture.style.cssText = btnStyle;
+        stopCapture.addEventListener('click', () => {
+          OPTIONS.captureVoice = false;
+          try { savePanel(); } catch { /* 面板还没准备好 */ }
+          try { refreshFetchHook(); } catch { /* 忽略 */ }
+          closeCatch();
+          try { top.toastr?.info?.('已关掉「抓配音请求」，以后不会再弹这个框；要用时去 其他 → 抓配音请求 打开', '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
+        });
         const close = doc.createElement('button');
         close.type = 'button';
         close.textContent = '关闭';
@@ -84,7 +98,7 @@
           setTimeout(() => { copy.textContent = '复制'; }, 1600);
         });
         close.addEventListener('click', () => box.remove());
-        actions.append(toggle, copy, close);
+        actions.append(toggle, copy, stopCapture, close);
         bar.append(title, actions);
         box.append(bar, body);
         box.__paint = paint;
@@ -167,17 +181,48 @@
    * 它闭包着旧的一份 OPTIONS——旧的那份 captureVoice 还是 true，面板怎么关都关不掉。
    */
   function unwrapFetch(w) {
-    let n = 0;
-    while (typeof w.fetch === 'function' && w.fetch.__stipnCapture && w.fetch.__stipnOrig && n++ < 5) w.fetch = w.fetch.__stipnOrig;
+    try {
+      let n = 0;
+      while (typeof w.fetch === 'function' && w.fetch.__stipnCapture && w.fetch.__stipnOrig && n++ < 5) w.fetch = w.fetch.__stipnOrig;
+    } catch { /* 忽略 */ }
+  }
+  /**
+   * 真正的原生 fetch。老版本（1.21.1 及更早）包的那层没给自己留回头路，拆不掉，
+   * 只能拿一个干净的 fetch 把它顶掉——用个隐形的空 iframe 借一个（同源）。
+   */
+  let pristineFrame = null;
+  function pristineFetch() {
+    try {
+      if (typeof top.__stipnNativeFetch === 'function' && !top.__stipnNativeFetch.__stipnCapture) return top.__stipnNativeFetch;
+    } catch { /* 忽略 */ }
+    try {
+      if (!pristineFrame) {
+        pristineFrame = doc.createElement('iframe');
+        pristineFrame.setAttribute('aria-hidden', 'true');
+        pristineFrame.tabIndex = -1;
+        pristineFrame.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+        doc.body.append(pristineFrame);
+        cleanups.push(() => { try { pristineFrame?.remove(); pristineFrame = null; } catch { /* 忽略 */ } });
+      }
+      const fn = pristineFrame.contentWindow?.fetch;
+      if (typeof fn === 'function') { top.__stipnNativeFetch = fn; return fn; }
+    } catch { /* 忽略 */ }
+    return null;
   }
   function installFetchHook() {
     const w = top;
     const wantExtras = OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false;
     const wantStrip = OPTIONS.storyPrompt?.strip !== false;
     unwrapFetch(w);
+    // 还挂着一层拆不掉的旧包装（老版本包的）：直接换成原生 fetch，别让它继续抓
+    if (typeof w.fetch === 'function' && w.fetch.__stipnCapture) {
+      const fn = pristineFetch();
+      if (fn) { try { w.fetch = fn; log('顶掉了一层旧版遗留的 fetch 包装'); } catch { /* 忽略 */ } }
+    }
     if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
+    try { if (!top.__stipnNativeFetch) top.__stipnNativeFetch = w.fetch; } catch { /* 忽略 */ }
     const original = w.fetch;
     const wrapped = async function (input, init) {
       // 万一还是旧那份在拦：当前跑的不是我这一份，就一根手指头都别动

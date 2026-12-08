@@ -42,17 +42,17 @@
   }
 
   function stop() {
-    clearTimeout(timer);
-    for (const fn of cleanups.splice(0)) { try { fn(); } catch { /* 忽略 */ } }
-    removeCSS();
-    closePanel();
-    doc.getElementById(PANEL_CSS_ID)?.remove();
-    doc.getElementById(WAND_ID)?.closest('.extension_container')?.remove();
-    doc.getElementById(WAND_ID)?.remove();
-    for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra');
-    restorePublicApi();
-    // 抓包时包过 fetch 的话，还原回去（关掉之后不能再动网络）
+    // 第一件事就是把 fetch 包装拆掉：后面任何一步出错，都不能让它留在网络上继续抓
     unwrapFetch(top);
+    try { clearTimeout(timer); } catch { /* 忽略 */ }
+    for (const fn of cleanups.splice(0)) { try { fn(); } catch { /* 忽略 */ } }
+    try { removeCSS(); } catch { /* 忽略 */ }
+    try { closePanel(); } catch { /* 面板没开或已卸载 */ }
+    try { doc.getElementById(PANEL_CSS_ID)?.remove(); } catch { /* 忽略 */ }
+    try { doc.getElementById(WAND_ID)?.closest('.extension_container')?.remove(); } catch { /* 忽略 */ }
+    try { doc.getElementById(WAND_ID)?.remove(); } catch { /* 忽略 */ }
+    try { for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra'); } catch { /* 忽略 */ }
+    try { restorePublicApi(); } catch { /* 忽略 */ }
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
   }
