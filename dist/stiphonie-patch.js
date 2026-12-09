@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.12';
+  const VERSION = '1.21.13';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -284,9 +284,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function toolLabel(btn) {
     const raw = btn.dataset.stipnName || btn.textContent.trim();
     const name = TOOL_NAME[raw] || raw;
+    if (!voiceBusy) return name;                       // 没在配音：后面什么都不挂
     if (raw === '重新标注台词') return `${name} · ${floorLabel(voiceTarget)}`;
     if (raw === '整楼生成语音') {
-      const p = typeof extrasJobInfo === 'object' && extrasJobInfo ? `（${extrasJobInfo.done}/${extrasJobInfo.total}）` : '';
+      const p = typeof extrasJobInfo === 'object' && extrasJobInfo ? ` ${extrasJobInfo.done}/${extrasJobInfo.total}` : '';
       return `${name} · ${floorLabel(voiceTarget)}${p}`;
     }
     return name;
@@ -296,6 +297,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try {
       if (doc.__stipnToolMenu) return;
       doc.__stipnToolMenu = true;
+      const style = doc.createElement('style');
+      style.id = 'stipn-menu-guard';
+      style.textContent = '.sttts-context-menu:not([data-stipn-ready]){visibility:hidden!important}';
+      doc.head?.append(style);
+      cleanups.push(() => { try { style.remove(); } catch { /* 忽略 */ } });
       const byName = (list, name) => list.find(b => (b.dataset.stipnName || b.textContent.trim()) === name);
       const merge = menu => {
         const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
@@ -317,6 +323,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             sub.textContent = '';
             for (const b of ordered) { b.textContent = toolLabel(b); sub.append(b); }
             sub.dataset.stipnMerged = '1';
+            sub.dataset.stipnReady = '1';
           } catch { /* 忽略 */ }
         }, 90);
       };
@@ -325,10 +332,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         if (!menu || menu.dataset.stipnMerged === '1') return;
         const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
         if (!btns.some(b => b.textContent.trim() === '更多语音操作')) {
-          // 已经是合并后的菜单（或者没有更多语音操作）：只补标签
+          // 已经是合并后的菜单（或者没有更多语音操作）：只补标签并放出来
           btns.forEach(b => { if (b.dataset.stipnName) b.textContent = toolLabel(b); });
+          menu.dataset.stipnReady = '1';
           return;
         }
+        // 兜底：1.2 秒后无论如何放出来，别让菜单永远藏着
+        setTimeout(() => { for (const m of doc.querySelectorAll('.sttts-context-menu')) m.dataset.stipnReady = '1'; }, 1200);
         merge(menu);
       });
       mo.observe(doc.body, {childList: true, subtree: true});
@@ -998,7 +1008,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /** 楼层说法：第 N 楼 / 本次配音（没有楼层信息时） */
-  const floorLabel = n => (Number.isFinite(n) && n >= 0) ? `第 ${n + 1} 楼` : '本次配音';
+  const floorLabel = n => (Number.isFinite(n) && n >= 0) ? `#${n + 1}` : '';
 
   /** 一直挂着，直到点 ×（成功也不自动消失，方便回头看） */
   function showChip(text) {
@@ -1567,14 +1577,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (job.rows.length && done !== job.done) {
       job.done = done;
       if (extrasJobInfo) extrasJobInfo.done = done;
-      showChip(`${job.label} 在生成语音（${done}/${job.rows.length}）`);
+      showChip(`${job.label} 台词 ${done}/${job.rows.length}`);
     }
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
       appendCatchTrace();
       voiceBusy = false;
       extrasJobInfo = null;
-      showChip(`${job.label} 没写进去（${why}）`);
+      showChip(`${job.label} 没写进去 · ${why}`);
       return;
     }
     setTimeout(() => waitFloor(job, started), 400);
@@ -1583,7 +1593,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   function maybeExtras(answer) {
     const {rows, sounds, bgm} = readExtras(answer);
     const label = floorLabel(extrasTarget?.floor ?? -1);
-    extrasTrace = [`楼层：${label}`, `解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
+    extrasTrace = [`楼层：${label || '未记录'}`, `解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
     const sw = renderSwitches();
     extrasTrace.push(`插件开关：音效${sw.sounds ? '开' : '关'}，背景音乐${sw.bgm ? '开' : '关'}，隐藏正文声波${sw.hidden ? '开' : '关'}`);
     if (sw.hidden) extrasTrace.push('⚠ 插件里「隐藏正文声波」开着：音效和配乐写了也不会显示');
@@ -1593,13 +1603,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (!sounds.length && !bgm) {
       extrasTrace.push('没有可写的标签');
       appendCatchTrace();
-      showChip(`${label} 在生成语音（${rows.length} 台词 · 没有音效）`);
+      showChip(`${label} 台词 ${rows.length} · 没有音效`);
       return;
     }
     const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
     extrasTrace.push(`标签：${summary}`);
     appendCatchTrace();
-    showChip(`${label} 在生成语音（0/${rows.length}）`);
+    showChip(`${label} 台词 0/${rows.length}`);
     extrasJobInfo = {done: 0, total: rows.length};
     waitFloor({rows, sounds, bgm, summary, label, done: -1}, Date.now());
   }
@@ -1616,7 +1626,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         appendCatchTrace();
         voiceBusy = false;
         extrasJobInfo = null;
-        showChip(`${job.label} 已写回 · 正文里已经有这些标签`);
+        showChip(`${job.label} 已写回 · 正文里已经有了`);
         return;
       }
       m.mes = plan.text;
@@ -1627,7 +1637,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       appendCatchTrace();
       voiceBusy = false;
       extrasJobInfo = null;
-      showChip(`${job.label} 已写回 ${plan.added}（${job.summary}）`);
+      showChip(`${job.label} 已写回 ${plan.added} · ${job.summary}`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }
 

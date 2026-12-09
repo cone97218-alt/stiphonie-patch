@@ -103,14 +103,14 @@
     if (job.rows.length && done !== job.done) {
       job.done = done;
       if (extrasJobInfo) extrasJobInfo.done = done;
-      showChip(`${job.label} 在生成语音（${done}/${job.rows.length}）`);
+      showChip(`${job.label} 台词 ${done}/${job.rows.length}`);
     }
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
       appendCatchTrace();
       voiceBusy = false;
       extrasJobInfo = null;
-      showChip(`${job.label} 没写进去（${why}）`);
+      showChip(`${job.label} 没写进去 · ${why}`);
       return;
     }
     setTimeout(() => waitFloor(job, started), 400);
@@ -119,7 +119,7 @@
   function maybeExtras(answer) {
     const {rows, sounds, bgm} = readExtras(answer);
     const label = floorLabel(extrasTarget?.floor ?? -1);
-    extrasTrace = [`楼层：${label}`, `解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
+    extrasTrace = [`楼层：${label || '未记录'}`, `解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
     const sw = renderSwitches();
     extrasTrace.push(`插件开关：音效${sw.sounds ? '开' : '关'}，背景音乐${sw.bgm ? '开' : '关'}，隐藏正文声波${sw.hidden ? '开' : '关'}`);
     if (sw.hidden) extrasTrace.push('⚠ 插件里「隐藏正文声波」开着：音效和配乐写了也不会显示');
@@ -129,13 +129,13 @@
     if (!sounds.length && !bgm) {
       extrasTrace.push('没有可写的标签');
       appendCatchTrace();
-      showChip(`${label} 在生成语音（${rows.length} 台词 · 没有音效）`);
+      showChip(`${label} 台词 ${rows.length} · 没有音效`);
       return;
     }
     const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
     extrasTrace.push(`标签：${summary}`);
     appendCatchTrace();
-    showChip(`${label} 在生成语音（0/${rows.length}）`);
+    showChip(`${label} 台词 0/${rows.length}`);
     extrasJobInfo = {done: 0, total: rows.length};
     waitFloor({rows, sounds, bgm, summary, label, done: -1}, Date.now());
   }
@@ -152,7 +152,7 @@
         appendCatchTrace();
         voiceBusy = false;
         extrasJobInfo = null;
-        showChip(`${job.label} 已写回 · 正文里已经有这些标签`);
+        showChip(`${job.label} 已写回 · 正文里已经有了`);
         return;
       }
       m.mes = plan.text;
@@ -163,6 +163,6 @@
       appendCatchTrace();
       voiceBusy = false;
       extrasJobInfo = null;
-      showChip(`${job.label} 已写回 ${plan.added}（${job.summary}）`);
+      showChip(`${job.label} 已写回 ${plan.added} · ${job.summary}`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }

@@ -256,7 +256,7 @@
   }
 
   /** 楼层说法：第 N 楼 / 本次配音（没有楼层信息时） */
-  const floorLabel = n => (Number.isFinite(n) && n >= 0) ? `第 ${n + 1} 楼` : '本次配音';
+  const floorLabel = n => (Number.isFinite(n) && n >= 0) ? `#${n + 1}` : '';
 
   /** 一直挂着，直到点 ×（成功也不自动消失，方便回头看） */
   function showChip(text) {

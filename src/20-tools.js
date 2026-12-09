@@ -65,9 +65,10 @@
   function toolLabel(btn) {
     const raw = btn.dataset.stipnName || btn.textContent.trim();
     const name = TOOL_NAME[raw] || raw;
+    if (!voiceBusy) return name;                       // 没在配音：后面什么都不挂
     if (raw === '重新标注台词') return `${name} · ${floorLabel(voiceTarget)}`;
     if (raw === '整楼生成语音') {
-      const p = typeof extrasJobInfo === 'object' && extrasJobInfo ? `（${extrasJobInfo.done}/${extrasJobInfo.total}）` : '';
+      const p = typeof extrasJobInfo === 'object' && extrasJobInfo ? ` ${extrasJobInfo.done}/${extrasJobInfo.total}` : '';
       return `${name} · ${floorLabel(voiceTarget)}${p}`;
     }
     return name;
@@ -77,6 +78,11 @@
     try {
       if (doc.__stipnToolMenu) return;
       doc.__stipnToolMenu = true;
+      const style = doc.createElement('style');
+      style.id = 'stipn-menu-guard';
+      style.textContent = '.sttts-context-menu:not([data-stipn-ready]){visibility:hidden!important}';
+      doc.head?.append(style);
+      cleanups.push(() => { try { style.remove(); } catch { /* 忽略 */ } });
       const byName = (list, name) => list.find(b => (b.dataset.stipnName || b.textContent.trim()) === name);
       const merge = menu => {
         const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
@@ -98,6 +104,7 @@
             sub.textContent = '';
             for (const b of ordered) { b.textContent = toolLabel(b); sub.append(b); }
             sub.dataset.stipnMerged = '1';
+            sub.dataset.stipnReady = '1';
           } catch { /* 忽略 */ }
         }, 90);
       };
@@ -106,10 +113,13 @@
         if (!menu || menu.dataset.stipnMerged === '1') return;
         const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
         if (!btns.some(b => b.textContent.trim() === '更多语音操作')) {
-          // 已经是合并后的菜单（或者没有更多语音操作）：只补标签
+          // 已经是合并后的菜单（或者没有更多语音操作）：只补标签并放出来
           btns.forEach(b => { if (b.dataset.stipnName) b.textContent = toolLabel(b); });
+          menu.dataset.stipnReady = '1';
           return;
         }
+        // 兜底：1.2 秒后无论如何放出来，别让菜单永远藏着
+        setTimeout(() => { for (const m of doc.querySelectorAll('.sttts-context-menu')) m.dataset.stipnReady = '1'; }, 1200);
         merge(menu);
       });
       mo.observe(doc.body, {childList: true, subtree: true});
