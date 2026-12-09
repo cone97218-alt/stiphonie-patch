@@ -120,16 +120,23 @@
    *    配音那一次请求会持续很久，它常驻；点 × 可以收起（不影响请求）。
    *    只在真的有事要说的时候出现，不再用 toastr 刷屏。
    * ------------------------------------------------------------------ */
-  let chipTimer = 0, chipSince = 0;
+  let chipTimer = 0;
   function chipBox() {
     let el = doc.getElementById('stipn-chip');
     if (el) return el;
     el = doc.createElement('div');
     el.id = 'stipn-chip';
-    el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:2147482900;display:none;align-items:center;gap:10px;max-width:calc(100vw - 32px);padding:6px 10px;border-radius:999px;background:rgba(18,18,26,.92);color:#e8e8ef;border:1px solid #4a4a5e;box-shadow:0 6px 18px rgba(0,0,0,.35);font:12.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)';
+    el.style.cssText = 'position:fixed;left:10px;top:calc(env(safe-area-inset-top,0px) + 62px);z-index:2147482900;display:none;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:6px 8px 6px 10px;border-radius:10px;background:rgba(18,18,26,.92);color:#e8e8ef;border:1px solid #4a4a5e;box-shadow:0 6px 18px rgba(0,0,0,.35);font:12.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)';
     const text = doc.createElement('span');
     text.setAttribute('data-text', '');
     text.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    const log = doc.createElement('button');
+    log.type = 'button';
+    log.setAttribute('data-log', '');
+    log.textContent = '日志';
+    log.title = '看这次配音的详细过程';
+    log.style.cssText = 'flex:0 0 auto;border:1px solid #5a5a72;background:#22222e;color:#e8e8ef;font:11.5px/1 system-ui;padding:3px 7px;border-radius:7px;cursor:pointer';
+    log.addEventListener('click', () => { try { openExtrasLog(); } catch { /* 忽略 */ } });
     const close = doc.createElement('button');
     close.type = 'button';
     close.textContent = '×';
@@ -137,29 +144,48 @@
     close.title = '收起（不影响这次请求）';
     close.style.cssText = 'flex:0 0 auto;border:0;background:none;color:#a9a9bd;font:15px/1 system-ui;padding:0 2px;cursor:pointer';
     close.addEventListener('click', () => hideChip());
-    el.append(text, close);
+    el.append(text, log, close);
     doc.body.append(el);
     return el;
+  }
+
+  /** 配音期间把插件自己那些“进行中”的提示压掉（我们的小胶囊已经说了） */
+  const MUTED_TOASTS = [/正在标注这层的台词/, /正在给这条回复配音/, /^已隐藏/, /取消隐藏/];
+  let toastOrig = null;
+  function muteToasts(on) {
+    try {
+      const t = top.toastr;
+      if (!t) return;
+      if (on) {
+        if (toastOrig) return;
+        toastOrig = t.info;
+        t.info = function (msg, ...rest) {
+          if (MUTED_TOASTS.some(re => re.test(String(msg ?? '')))) return;
+          return toastOrig.call(this, msg, ...rest);
+        };
+      } else if (toastOrig) { t.info = toastOrig; toastOrig = null; }
+    } catch { /* 忽略 */ }
   }
 
   /** sticky=true：一直挂着直到 hideChip；否则 ms 毫秒后自己消失 */
   function showChip(text, {sticky = false, ms = 8000} = {}) {
     try {
       const el = chipBox();
-      el.style.bottom = doc.getElementById('stipn-catch')
-        ? 'calc(64vh + 16px)'
-        : 'calc(env(safe-area-inset-bottom,0px) + 84px)';
       el.querySelector('[data-text]').textContent = text;
       el.querySelector('[data-close]').style.display = sticky ? '' : 'none';
       el.style.display = 'flex';
+      muteToasts(sticky);
       clearTimeout(chipTimer);
-      chipSince = Date.now();
-      if (sticky) chipTimer = setTimeout(hideChip, 180000);   // 兜底：不会永远挂着
-      else chipTimer = setTimeout(hideChip, ms);
+      if (sticky) chipTimer = setTimeout(() => hideChip(), 180000);   // 兜底：不会永远挂着
+      else chipTimer = setTimeout(() => hideChip(), ms);
     } catch { /* 忽略 */ }
   }
   function hideChip() {
-    try { clearTimeout(chipTimer); doc.getElementById('stipn-chip')?.remove(); } catch { /* 忽略 */ }
+    try {
+      clearTimeout(chipTimer);
+      muteToasts(false);
+      doc.getElementById('stipn-chip')?.remove();
+    } catch { /* 忽略 */ }
   }
 
   /** 请求体拆成一条条消息（解成正常文字，不显示转义） */

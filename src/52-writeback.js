@@ -5,6 +5,14 @@
  * ------------------------------------------------------------------ */
   let extrasTrace = [];
 
+  /** 小胶囊上那个「日志」按钮：把这次的过程摊出来看 */
+  function openExtrasLog() {
+    try {
+      const text = ['【本次配音 · 写回过程】', ...(extrasTrace.length ? extrasTrace : ['（这次还什么都没发生）'])].join('\n');
+      showCatch(text, '', `配音日志 · v${VERSION}`);
+    } catch { /* 忽略 */ }
+  }
+
   /** 把这次写回的过程追加到页面底部的抓包框里（开着抓包时才有） */
   function appendCatchTrace() {
     try {
@@ -37,24 +45,37 @@
     };
   }
 
-  /** 这一条台词是不是已经在这层楼里了（先比原文，再比去掉标点引号以后的样子） */
+  /**
+   * 这一条台词算不算“这层楼已经写上了”：正文里出现配音行、或者出现它的原话，都算。
+   * 只比配音行太脆：插件可能改写引号、去掉尾巴的标点，甚至只写了一半。
+   */
   function rowIn(text, row) {
     const voiced = String(row?.voiced || '').trim();
-    if (!voiced) return true;                     // 只有标签、没有台词的配音行不构成条件
-    if (text.includes(voiced)) return true;
-    return normText(text).includes(normText(voiced));
+    const said = String(row?.said || '').trim();
+    if (!voiced && !said) return true;            // 没有内容的行不构成条件
+    if (voiced && text.includes(voiced)) return true;
+    const plain = normText(text);
+    if (voiced && normText(voiced) && plain.includes(normText(voiced))) return true;
+    if (said && normText(said).length >= 2 && plain.includes(normText(said))) return true;
+    return false;
   }
 
-  /** 这次配音落到哪层楼：正文里已经出现这次配音全部台词的最新一层 */
-  function findFloor(job) {
+  /** 这次配音落到哪层楼：按命中台词条数挑，从新到旧 */
+  function bestFloor(job) {
     const chat = liveCtx()?.chat || [];
+    const total = job.rows.length;
+    let best = {i: -1, hit: 0, missed: []};
     for (let i = chat.length - 1; i >= 0; i--) {
       const m = chat[i];
       if (!m || m.is_user || m.is_system) continue;
       const text = String(m.mes ?? '');
-      if (job.rows.length ? job.rows.every(r => rowIn(text, r)) : text.trim()) return i;
+      if (!total) { if (text.trim()) return {i, hit: 0, missed: []}; continue; }
+      const missed = job.rows.filter(r => !rowIn(text, r));
+      const hit = total - missed.length;
+      if (hit > best.hit) best = {i, hit, missed};
+      if (hit === total) break;                 // 全中，不用再看
     }
-    return -1;
+    return best;
   }
 
   function maybeExtras(answer) {
@@ -79,15 +100,33 @@
     waitFloor({rows, sounds, bgm, summary}, Date.now());
   }
 
-  /** 插件在自己那次生成里写完正文，等它落盘（最多 15 秒）；楼层用正文里的台词认 */
+  /**
+   * 插件写完正文就落盘了，等它（最多 15 秒）。
+   * 判定不再要求“每条台词都出现”——16 条里只要有一条措辞对不上就整次判负太苛刻：
+   * 命中过半就认，全中立刻用。
+   */
   const WAIT_MS = 15000;
   function waitFloor(job, started) {
-    const floor = findFloor(job);
-    if (floor >= 0) { writeExtras(job, floor); return; }
-    if (Date.now() - started >= WAIT_MS) {
-      extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒，正文里一直没出现这次配音的台词，这次不写`);
+    const best = bestFloor(job);
+    const total = job.rows.length;
+    const need = total ? Math.max(1, Math.ceil(total * 0.5)) : 1;
+    const waited = Date.now() - started;
+    if (best.i >= 0 && (best.hit >= total || (best.hit >= need && waited > 3000))) {
+      if (best.missed.length) {
+        extrasTrace.push(`第 ${best.i + 1} 楼命中 ${best.hit}/${total} 条台词；没对上的：`
+          + best.missed.slice(0, 3).map(r => (r.said || '').slice(0, 18)).join('｜'));
+      } else {
+        extrasTrace.push(`第 ${best.i + 1} 楼：${total ? total + ' 条台词全对上' : '正文里已出现这次配音'}`);
+      }
+      writeExtras(job, best.i);
+      return;
+    }
+    if (waited >= WAIT_MS) {
+      extrasTrace.push(total
+        ? `等了 ${WAIT_MS / 1000} 秒，正文里最多只对上 ${best.hit}/${total} 条台词，这次不写`
+        : `等了 ${WAIT_MS / 1000} 秒，正文里一直没出现这次配音的台词，这次不写`);
       appendCatchTrace();
-      showChip(`${job.summary} · 没找到落盘的台词`);
+      showChip(job.summary + ' · 没找到落盘的台词', {sticky: true});
       return;
     }
     setTimeout(() => waitFloor(job, started), 400);
