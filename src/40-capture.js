@@ -155,31 +155,34 @@
     if (el) return el;
     el = doc.createElement('div');
     el.id = 'stipn-chip';
-    el.style.cssText = 'position:fixed;left:10px;top:calc(env(safe-area-inset-top,0px) + 62px);z-index:2147482900;display:none;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:6px 8px 6px 10px;border-radius:10px;background:rgba(18,18,26,.92);color:#e8e8ef;border:1px solid #4a4a5e;box-shadow:0 6px 18px rgba(0,0,0,.35);font:12.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)';
+    el.style.cssText = 'position:fixed;left:8px;top:calc(env(safe-area-inset-top,0px) + 56px);z-index:2147482900;display:none;align-items:center;gap:6px;max-width:calc(100vw - 16px);padding:3px 6px 3px 8px;border-radius:8px;background:rgba(18,18,26,.92);color:#e8e8ef;border:1px solid #4a4a5e;box-shadow:0 4px 12px rgba(0,0,0,.3);font:11.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);height:auto;white-space:nowrap';
     const text = doc.createElement('span');
     text.setAttribute('data-text', '');
-    text.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    text.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 110px)';
     const log = doc.createElement('button');
     log.type = 'button';
     log.setAttribute('data-log', '');
     log.textContent = '日志';
     log.title = '看这次配音的详细过程';
-    log.style.cssText = 'flex:0 0 auto;border:1px solid #5a5a72;background:#22222e;color:#e8e8ef;font:11.5px/1 system-ui;padding:3px 7px;border-radius:7px;cursor:pointer';
+    log.style.cssText = 'flex:0 0 auto;border:1px solid #5a5a72;background:#22222e;color:#e8e8ef;font:10.5px/1 system-ui;padding:2px 5px;border-radius:6px;cursor:pointer';
     log.addEventListener('click', () => { try { openExtrasLog(); } catch { /* 忽略 */ } });
     const close = doc.createElement('button');
     close.type = 'button';
     close.textContent = '×';
     close.setAttribute('data-close', '');
     close.title = '收起（不影响这次请求）';
-    close.style.cssText = 'flex:0 0 auto;border:0;background:none;color:#a9a9bd;font:15px/1 system-ui;padding:0 2px;cursor:pointer';
+    close.style.cssText = 'flex:0 0 auto;border:0;background:none;color:#a9a9bd;font:14px/1 system-ui;padding:0 1px;cursor:pointer';
     close.addEventListener('click', () => hideChip());
     el.append(text, log, close);
     doc.body.append(el);
     return el;
   }
 
-  /** 配音期间把插件自己那些“进行中”的提示压掉（我们的小胶囊已经说了） */
-  const MUTED_TOASTS = [/正在标注这层的台词/, /正在给这条回复配音/, /^已隐藏/, /取消隐藏/];
+  /**
+   * 小胶囊在的时候，把那些“信息类”弹窗全部压掉（info / success）：
+   * 插件自己的「正在标注这层的台词」「正在给这条回复配音」「已隐藏…」都在里面。
+   * 出错（warning / error）照旧弹，不然出问题就看不见了。
+   */
   let toastOrig = null;
   function muteToasts(on) {
     try {
@@ -187,26 +190,30 @@
       if (!t) return;
       if (on) {
         if (toastOrig) return;
-        toastOrig = t.info;
-        t.info = function (msg, ...rest) {
-          if (MUTED_TOASTS.some(re => re.test(String(msg ?? '')))) return;
-          return toastOrig.call(this, msg, ...rest);
-        };
-      } else if (toastOrig) { t.info = toastOrig; toastOrig = null; }
+        toastOrig = {info: t.info, success: t.success};
+        t.info = () => undefined;
+        t.success = () => undefined;
+      } else if (toastOrig) {
+        t.info = toastOrig.info;
+        t.success = toastOrig.success;
+        toastOrig = null;
+      }
     } catch { /* 忽略 */ }
   }
 
-  /** sticky=true：一直挂着直到 hideChip；否则 ms 毫秒后自己消失 */
-  function showChip(text, {sticky = false, ms = 8000} = {}) {
+  /** 楼层说法：第 N 楼 / 本次配音（没有楼层信息时） */
+  const floorLabel = n => (Number.isFinite(n) && n >= 0) ? `第 ${n + 1} 楼` : '本次配音';
+
+  /** 一直挂着，直到点 ×（成功也不自动消失，方便回头看） */
+  function showChip(text) {
     try {
       const el = chipBox();
       el.querySelector('[data-text]').textContent = text;
-      el.querySelector('[data-close]').style.display = sticky ? '' : 'none';
+      el.querySelector('[data-close]').style.display = '';
       el.style.display = 'flex';
-      muteToasts(sticky);
+      muteToasts(true);
       clearTimeout(chipTimer);
-      if (sticky) chipTimer = setTimeout(() => hideChip(), 180000);   // 兜底：不会永远挂着
-      else chipTimer = setTimeout(() => hideChip(), ms);
+      chipTimer = setTimeout(() => hideChip(), 300000);   // 兜底：5 分钟后自己消失
     } catch { /* 忽略 */ }
   }
   function hideChip() {
@@ -296,7 +303,7 @@
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) { showChip('台词标注中…', {sticky: true}); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
+      if (voicing) { showChip(`${floorLabel(voiceTarget)} 在标注台词`); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
