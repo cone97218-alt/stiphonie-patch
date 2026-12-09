@@ -11,13 +11,35 @@
     ['从这层看视觉小说', '从这层看视觉小说'],
   ];
   let dockMenu = null;
-  let dockRect = null;      // 最后一次真实的按钮位置
+  let dockRect = null;
+  let floorChatId = '';
+  function currentFloor() {
+    try {
+      const c = liveCtx(), chat = c?.chat || [];
+      const id = c?.chatId || '';
+      if (id !== floorChatId) { floorChatId = id; voiceTarget = -1; }        // 换聊天：作废
+      if (voiceTarget >= 0 && voiceTarget < chat.length) return voiceTarget;  // 点过的还在就用它
+      const els = [...doc.querySelectorAll('#chat .mes[mesid]')];
+      if (els.length) {                                                      // 没点过：取屏幕中间那层
+        const cy = top.innerHeight / 2;
+        let best = null, bestD = Infinity;
+        for (const el of els) {
+          const r = el.getBoundingClientRect();
+          if (r.bottom < 0 || r.top > top.innerHeight) continue;
+          const d = Math.abs((r.top + r.bottom) / 2 - cy);
+          if (d < bestD) { bestD = d; best = el; }
+        }
+        if (best) return Number(best.getAttribute('mesid'));
+      }
+      return chat.length ? chat.length - 1 : -1;
+    } catch { return voiceTarget; }
+  }      // 最后一次真实的按钮位置
 
   function closeDockMenu() { try { dockMenu?.remove(); } catch { /* 忽略 */ } dockMenu = null; }
 
   /** 点我们自己菜单的某一项：等于依次点插件那两个按钮 */
-  function dockRun(target) {
-    const btn = doc.querySelector(`#chat .mes[mesid="${voiceTarget}"] [data-sttts-tools]`);
+  function dockRun(target, floor) {
+    const btn = doc.querySelector(`#chat .mes[mesid="${floor}"] [data-sttts-tools]`);
     if (!btn) { pushLog('错误', '找不到这层的原生工具按钮（先点一下那层楼）'); return; }
     closeDockMenu();
     try { doc.body.classList.add('stipn-forwarding'); } catch { /* 忽略 */ }
@@ -50,9 +72,9 @@
       const item = doc.createElement('button');
       item.type = 'button';
       item.setAttribute('role', 'menuitem');
-      const live = voiceBusy && voiceTarget >= 0 && target === '重新标注台词';
-      item.textContent = live ? `${label} · #${voiceTarget}` : label;
-      item.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); dockRun(target); });
+      const live = voiceBusy && floor >= 0 && target === '重新标注台词';
+      item.textContent = live ? `${label} · #${floor}` : label;
+      item.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); dockRun(target, currentFloor()); });
       menu.append(item);
     }
     doc.body.append(menu);
