@@ -54,7 +54,17 @@
       menu.append(item);
     }
     doc.body.append(menu);
+    const saved = (() => { try { return JSON.parse(top.localStorage.getItem('stipn.dock.pos') || 'null'); } catch { return null; } })();
     const place = () => {
+      if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
+        menu.style.setProperty('position', 'fixed', 'important');
+        menu.style.setProperty('left', Math.max(0, Math.min(saved.left, top.innerWidth - 60)) + 'px', 'important');
+        menu.style.setProperty('top', Math.max(0, Math.min(saved.top, top.innerHeight - 40)) + 'px', 'important');
+        menu.style.setProperty('right', 'auto', 'important');
+        menu.style.setProperty('bottom', 'auto', 'important');
+        menu.style.setProperty('transform', 'none', 'important');
+        return;
+      }
       try {
         const r = rect || {left: 8, right: 8, top: 8, bottom: 8};
         const w = menu.offsetWidth || 160, h = menu.offsetHeight || 200;
@@ -71,6 +81,29 @@
     };
     place();
     top.requestAnimationFrame?.(place);
+    // 拖到哪就记到哪：之后打开都在这个位置
+    let drag = null;
+    menu.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      const r = menu.getBoundingClientRect();
+      drag = {dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId};
+      try { menu.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      e.preventDefault();
+    });
+    menu.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const left = Math.max(0, Math.min(e.clientX - drag.dx, top.innerWidth - menu.offsetWidth - 4));
+      const topY = Math.max(0, Math.min(e.clientY - drag.dy, top.innerHeight - menu.offsetHeight - 4));
+      menu.style.setProperty('position', 'fixed', 'important');
+      menu.style.setProperty('left', left + 'px', 'important');
+      menu.style.setProperty('top', topY + 'px', 'important');
+      e.preventDefault();
+    });
+    menu.addEventListener('pointerup', e => {
+      if (!drag) return;
+      drag = null;
+      try { top.localStorage.setItem('stipn.dock.pos', JSON.stringify({left: menu.offsetLeft, top: menu.offsetTop})); } catch { /* 忽略 */ }
+    });
     dockMenu = menu;
     setTimeout(() => {
       const off = e => { if (!menu.contains(e.target)) { closeDockMenu(); doc.removeEventListener('pointerdown', off, true); } };
