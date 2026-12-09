@@ -176,7 +176,7 @@
   async function soundNames() {
     if (packNames) return packNames;
     try {
-      const cached = JSON.parse(top.localStorage.getItem('stipn.soundNames3') || 'null');
+      const cached = JSON.parse(top.localStorage.getItem('stipn.soundNames4') || 'null');
       if (cached?.sfx?.length || cached?.ambience?.length) { packNames = cached; return packNames; }
     } catch { /* 无痕模式 */ }
     const rows = [];
@@ -189,9 +189,10 @@
     } catch { /* 没有自带包就只用自己的 */ }
     try { rows.push(...await libraryRows()); } catch { /* 忽略 */ }
     const out = soundMod?.soundNames?.(rows) || shapeNames(rows);
+    addExtraNames(out);                      // ⑩ 额外音效包的名字（插件那份名单里没有）
     if (out?.sfx?.length || out?.ambience?.length) {
       packNames = out;
-      try { top.localStorage.setItem('stipn.soundNames3', JSON.stringify(out)); } catch { /* 忽略 */ }
+      try { top.localStorage.setItem('stipn.soundNames4', JSON.stringify(out)); } catch { /* 忽略 */ }
     }
     return out;
   }
@@ -243,7 +244,7 @@
       const type = r?.type === 'ambience' ? 'ambience' : 'sfx';
       if (r?.name && !out[type].includes(r.name)) out[type].push(r.name);
     }
-    for (const kind of ['sfx', 'ambience']) out[kind] = out[kind].sort((a, b) => a.localeCompare(b, 'zh')).slice(0, 150);
+    for (const kind of ['sfx', 'ambience']) out[kind] = out[kind].sort((a, b) => a.localeCompare(b, 'zh')).slice(0, NAME_LIMIT);
     return out;
   }
 

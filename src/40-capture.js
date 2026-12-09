@@ -241,6 +241,17 @@
     const original = w.fetch;
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
+      // ⑩ 额外音效包：自带包 pack.json 的返回里并进 pjy 的行；插件取 pjyNNNN.mp3 时改从 CDN 拿
+      if (EXTRA_ON()) {
+        try {
+          if (PACK_JSON_URL.test(url)) return await mergePackJson(original, this, input, init);
+          const hit = EXTRA_AUDIO_URL.exec(url);
+          if (hit) {
+            const res = await extraAudio(hit[1], original, this);
+            if (res) return res;
+          }
+        } catch (e) { warn('额外音效包', e); }
+      }
       const voicing = isVoicing(url, init?.body);
       if (voicing) noteVoiceTarget();   // 请求发出的这一刻拍下各层正文
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏

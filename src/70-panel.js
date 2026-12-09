@@ -29,6 +29,7 @@
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐）和 GD 音乐台（网易云 / JOOX），刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
+    {tab:'其他', path:'extraSounds', label:'合并额外音效包', type:'switch', hint:"把补丁自带的那批声音（雨声、心跳、口交吮吸…共 95 个名字）并进插件的音效库，不用手动导入；播到哪个才从 CDN 下哪个，不占手机存储"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条。默认关；关掉时底部那个黑框会立刻收掉"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
@@ -89,6 +90,11 @@
       if (path === 'publicApi') { if (OPTIONS.publicApi === false) restorePublicApi(); else installPublicApi(); }
       if (path === 'captureVoice' && !OPTIONS.captureVoice) closeCatch();
       if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
+      if (path === 'extraSounds') {
+        try { top.localStorage.removeItem('stipn.soundNames4'); } catch { /* 忽略 */ }
+        packNames = null;                      // 名单里那批额外名字跟着重算
+        refreshFetchHook();
+      }
       if (String(path).startsWith('defaultSource')) seedMusicSource();
     } catch { /* 忽略 */ }
   }
@@ -378,6 +384,7 @@
 
           // 其他
           const other = [];
+          if (on('extraSounds')) other.push('补丁带的 ' + EXTRA_SOUNDS.length + ' 个声音（' + new Set(EXTRA_SOUNDS.map(s => s.n)).size + ' 个名字）已并进音效库，在 设置 → 音效 里也能看到');
           if (on('publicApi')) other.push('目录类插件可以查询哪层楼有语音');
           if (on('captureVoice')) other.push('每次手动配音都会把请求和返回贴在页面底部');
           if (on('debug')) other.push('控制台会打印调试日志');
