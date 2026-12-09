@@ -121,6 +121,7 @@
    * 自动配音（没点按钮）时才退回到“哪层楼的正文变了”。
    */
   let voiceTarget = -1;
+  let voiceBusy = false;         // 一次配音在进行中（菜单和日志用它决定显示什么）
   let extrasTarget = null;
   function installFloorWatch() {
     try {
@@ -270,7 +271,7 @@
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) { pushLog('配音', '（状态已记录）'); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
+      if (voicing) { voiceBusy = true; pushLog('配音', (voiceTarget >= 0 ? '#' + voiceTarget : '本次') + ' 开始标注台词'); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';

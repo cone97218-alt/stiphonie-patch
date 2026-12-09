@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.19';
+  const VERSION = '1.21.20';
   const CSS_ID = 'stipn-patch-css';
   /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
   const logBook = [];
@@ -350,7 +350,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     else step(target);
   }
 
-  function openDockMenu(anchor) {
+  function openDockMenu(rect) {
     closeDockMenu();
     const menu = doc.createElement('div');
     menu.className = 'sttts-context-menu';
@@ -367,9 +367,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     doc.body.append(menu);
     const place = () => {
       try {
-        const r = anchor.getBoundingClientRect();
+        const r = rect || {left: 8, right: 8, top: 8, bottom: 8};
         const w = menu.offsetWidth || 160, h = menu.offsetHeight || 200;
-        const left = Math.max(8, Math.min(r.right - w, top.innerWidth - w - 8));
+        const left = Math.max(8, Math.min((r.left + r.right) / 2 - w / 2, top.innerWidth - w - 8));
         let topY = r.top - h - 6;
         if (topY < 8) topY = Math.min(r.bottom + 6, top.innerHeight - h - 8);
         menu.style.setProperty('left', Math.max(8, left) + 'px', 'important');
@@ -405,10 +405,38 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         const box = doc.createElement('div');
         box.className = 'extension_container';
         box.innerHTML = `<div id="${DOCK_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0"><div class="fa-solid fa-sliders extensionsMenuExtensionButton"></div><span>楼层工具</span></div>`;
-        box.firstElementChild.addEventListener('click', e => { e.stopPropagation(); openDockMenu(box.firstElementChild); });
+
         menu.append(box);
       };
       mount();
+      // 委托到 document：酒馆重画魔法棒菜单也不会失效
+      let rect = null;
+      // pointerdown 时先把位置记下来：酒馆一点就把菜单收起来了，之后量到的是 0
+      const onDown = e => {
+        const hit = e.target?.closest?.('#stipn-dock-entry');
+        if (hit) {
+          const r = hit.getBoundingClientRect();
+          rect = {left: r.left, right: r.right, top: r.top, bottom: r.bottom};
+          // 按下去就开菜单：比等 click 稳（酒馆点一下就把自己的菜单收起来了）
+          setTimeout(() => { try { openDockMenu(rect); } catch (e) { pushLog('错误', '楼层工具打不开：' + (e && e.message)); } }, 0);
+        }
+      };
+      try { top.__dockOpen = () => openDockMenu(rect || {left: 40, right: 120, top: 200, bottom: 220}); } catch { /* 忽略 */ }
+      top.addEventListener('pointerdown', onDown, true);
+      cleanups.push(() => top.removeEventListener('pointerdown', onDown, true));
+      const onTap = e => {
+        const hit = e.target?.closest?.('#stipn-dock-entry');
+        if (!hit) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          const r = hit.getBoundingClientRect();
+          const box = (r.width ? {left: r.left, right: r.right, top: r.top, bottom: r.bottom} : rect);
+          openDockMenu(box);
+        } catch (err) { pushLog('错误', '楼层工具打不开：' + (err && err.message)); }
+      };
+      doc.addEventListener('click', onTap, true);
+      cleanups.push(() => doc.removeEventListener('click', onTap, true));
     } catch { /* 忽略 */ }
   }
 
@@ -905,6 +933,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * 自动配音（没点按钮）时才退回到“哪层楼的正文变了”。
    */
   let voiceTarget = -1;
+  let voiceBusy = false;         // 一次配音在进行中（菜单和日志用它决定显示什么）
   let extrasTarget = null;
   function installFloorWatch() {
     try {
@@ -1054,7 +1083,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) { pushLog('配音', '（状态已记录）'); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
+      if (voicing) { voiceBusy = true; pushLog('配音', (voiceTarget >= 0 ? '#' + voiceTarget : '本次') + ' 开始标注台词'); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
@@ -1498,6 +1527,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (!m || m.is_user || m.is_system) why = '那一层不是角色回复';
       else {
         const text = String(m.mes ?? '');
+        voiceBusy = false;
         if (text === t.text) why = `第 ${t.floor + 1} 层的正文还没变（插件还没写进去）`;
         else if (!looksVoiced(text)) why = `第 ${t.floor + 1} 层变了，但对不上这次配音的台词（可能被别的操作改了）`;
         else floor = t.floor;
@@ -1543,6 +1573,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     }
     const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
     extrasTrace.push(`标签：${summary}`);
+    pushLog('配音', `${label} 台词 ${rows.length} · 音效 ${sounds.length}${bgm ? ' · 配乐 1' : ''}`);
     appendCatchTrace();
     extrasTrace.push(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
     waitFloor({rows, sounds, bgm, summary}, Date.now());
@@ -1567,6 +1598,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
+      voiceBusy = false;
       extrasTrace.push(job.summary + ` · 已写回 ${plan.added}`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }

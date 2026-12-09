@@ -77,6 +77,7 @@
       if (!m || m.is_user || m.is_system) why = '那一层不是角色回复';
       else {
         const text = String(m.mes ?? '');
+        voiceBusy = false;
         if (text === t.text) why = `第 ${t.floor + 1} 层的正文还没变（插件还没写进去）`;
         else if (!looksVoiced(text)) why = `第 ${t.floor + 1} 层变了，但对不上这次配音的台词（可能被别的操作改了）`;
         else floor = t.floor;
@@ -122,6 +123,7 @@
     }
     const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
     extrasTrace.push(`标签：${summary}`);
+    pushLog('配音', `${label} 台词 ${rows.length} · 音效 ${sounds.length}${bgm ? ' · 配乐 1' : ''}`);
     appendCatchTrace();
     extrasTrace.push(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
     waitFloor({rows, sounds, bgm, summary}, Date.now());
@@ -146,6 +148,7 @@
       try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
+      voiceBusy = false;
       extrasTrace.push(job.summary + ` · 已写回 ${plan.added}`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }

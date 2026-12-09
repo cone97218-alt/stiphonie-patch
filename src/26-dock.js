@@ -33,7 +33,7 @@
     else step(target);
   }
 
-  function openDockMenu(anchor) {
+  function openDockMenu(rect) {
     closeDockMenu();
     const menu = doc.createElement('div');
     menu.className = 'sttts-context-menu';
@@ -50,9 +50,9 @@
     doc.body.append(menu);
     const place = () => {
       try {
-        const r = anchor.getBoundingClientRect();
+        const r = rect || {left: 8, right: 8, top: 8, bottom: 8};
         const w = menu.offsetWidth || 160, h = menu.offsetHeight || 200;
-        const left = Math.max(8, Math.min(r.right - w, top.innerWidth - w - 8));
+        const left = Math.max(8, Math.min((r.left + r.right) / 2 - w / 2, top.innerWidth - w - 8));
         let topY = r.top - h - 6;
         if (topY < 8) topY = Math.min(r.bottom + 6, top.innerHeight - h - 8);
         menu.style.setProperty('left', Math.max(8, left) + 'px', 'important');
@@ -88,9 +88,37 @@
         const box = doc.createElement('div');
         box.className = 'extension_container';
         box.innerHTML = `<div id="${DOCK_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0"><div class="fa-solid fa-sliders extensionsMenuExtensionButton"></div><span>楼层工具</span></div>`;
-        box.firstElementChild.addEventListener('click', e => { e.stopPropagation(); openDockMenu(box.firstElementChild); });
+
         menu.append(box);
       };
       mount();
+      // 委托到 document：酒馆重画魔法棒菜单也不会失效
+      let rect = null;
+      // pointerdown 时先把位置记下来：酒馆一点就把菜单收起来了，之后量到的是 0
+      const onDown = e => {
+        const hit = e.target?.closest?.('#stipn-dock-entry');
+        if (hit) {
+          const r = hit.getBoundingClientRect();
+          rect = {left: r.left, right: r.right, top: r.top, bottom: r.bottom};
+          // 按下去就开菜单：比等 click 稳（酒馆点一下就把自己的菜单收起来了）
+          setTimeout(() => { try { openDockMenu(rect); } catch (e) { pushLog('错误', '楼层工具打不开：' + (e && e.message)); } }, 0);
+        }
+      };
+      try { top.__dockOpen = () => openDockMenu(rect || {left: 40, right: 120, top: 200, bottom: 220}); } catch { /* 忽略 */ }
+      top.addEventListener('pointerdown', onDown, true);
+      cleanups.push(() => top.removeEventListener('pointerdown', onDown, true));
+      const onTap = e => {
+        const hit = e.target?.closest?.('#stipn-dock-entry');
+        if (!hit) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          const r = hit.getBoundingClientRect();
+          const box = (r.width ? {left: r.left, right: r.right, top: r.top, bottom: r.bottom} : rect);
+          openDockMenu(box);
+        } catch (err) { pushLog('错误', '楼层工具打不开：' + (err && err.message)); }
+      };
+      doc.addEventListener('click', onTap, true);
+      cleanups.push(() => doc.removeEventListener('click', onTap, true));
     } catch { /* 忽略 */ }
   }
