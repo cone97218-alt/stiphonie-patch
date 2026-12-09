@@ -96,7 +96,6 @@
     try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
     originalFetch = null;
     installFetchHook();
-    installDomWatch();
   }
 
   /** 手动热更新：抓最新脚本就地替换（脚本自己会先 stop 旧版），带 cache-buster 绕开 CDN 缓存 */

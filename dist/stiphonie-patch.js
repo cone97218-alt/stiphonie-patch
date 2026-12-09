@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.3';
+  const VERSION = '1.21.4';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -823,57 +823,22 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   /* fetch 包装：正文请求去掉插件的标签规则 + ⑦ 手动配音补音效/配歌，用同一层，别套两次 */
   let originalFetch = null;
-  /**
-   * 先把补丁自己以前包的那层拆掉。热更新/重新粘贴时旧包装可能还挂在 top.fetch 上，
-   * 它闭包着旧的一份 OPTIONS——旧的那份 captureVoice 还是 true，面板怎么关都关不掉。
-   */
+  /** 把补丁自己包的那层摘掉（热更新/停用时调用） */
   function unwrapFetch(w) {
     try {
-      let n = 0;
-      while (typeof w.fetch === 'function' && w.fetch.__stipnCapture && w.fetch.__stipnOrig && n++ < 5) w.fetch = w.fetch.__stipnOrig;
+      if (typeof w.fetch === 'function' && w.fetch.__stipnCapture && w.fetch.__stipnOrig) w.fetch = w.fetch.__stipnOrig;
     } catch { /* 忽略 */ }
-  }
-  /**
-   * 真正的原生 fetch。老版本（1.21.1 及更早）包的那层没给自己留回头路，拆不掉，
-   * 只能拿一个干净的 fetch 把它顶掉——用个隐形的空 iframe 借一个（同源）。
-   */
-  let pristineFrame = null;
-  function pristineFetch() {
-    try {
-      if (typeof top.__stipnNativeFetch === 'function' && !top.__stipnNativeFetch.__stipnCapture) return top.__stipnNativeFetch;
-    } catch { /* 忽略 */ }
-    try {
-      if (!pristineFrame) {
-        pristineFrame = doc.createElement('iframe');
-        pristineFrame.setAttribute('aria-hidden', 'true');
-        pristineFrame.tabIndex = -1;
-        pristineFrame.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
-        doc.body.append(pristineFrame);
-        cleanups.push(() => { try { pristineFrame?.remove(); pristineFrame = null; } catch { /* 忽略 */ } });
-      }
-      const fn = pristineFrame.contentWindow?.fetch;
-      if (typeof fn === 'function') { top.__stipnNativeFetch = fn; return fn; }
-    } catch { /* 忽略 */ }
-    return null;
   }
   function installFetchHook() {
     const w = top;
     const wantExtras = OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false;
     const wantStrip = OPTIONS.storyPrompt?.strip !== false;
     unwrapFetch(w);
-    // 还挂着一层拆不掉的旧包装（老版本包的）：直接换成原生 fetch，别让它继续抓
-    if (typeof w.fetch === 'function' && w.fetch.__stipnCapture) {
-      const fn = pristineFetch();
-      if (fn) { try { w.fetch = fn; log('顶掉了一层旧版遗留的 fetch 包装'); } catch { /* 忽略 */ } }
-    }
     if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
-    try { if (!top.__stipnNativeFetch) top.__stipnNativeFetch = w.fetch; } catch { /* 忽略 */ }
     const original = w.fetch;
     const wrapped = async function (input, init) {
-      // 万一还是旧那份在拦：当前跑的不是我这一份，就一根手指头都别动
-      if (top.__stiphoniePatch?.options && top.__stiphoniePatch.options !== OPTIONS) return original.call(this, input, init);
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
@@ -1195,9 +1160,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   /**
    * 音效规则：插件那份写死在 core/sounds.js 里，设置里改不了；补丁自带一份**覆盖**它。
-   * 关键：这次请求是**单独的一次异步调用**，模型不重写正文，只输出台词行 + 标签，
-   * 所以不能说“贴在正文那句话后面”——它得先把那句原文**照抄一遍**当锚点，
-   * 补丁再拿这句原文回正文里找位置插入（commitExtras 就是这么干的）。
+   * 这次是单独的一次异步请求，模型不重写正文，只输出「原话 ⇒ 内容」的行：
+   * 跟着台词的接在台词行后面（插件自己会写进正文），旁白的另起一行、原话照抄，
+   * 由补丁写回时拿这句原话回正文里找位置插入（见 52-writeback.js）。
    */
   function pluginBgmRule(s) {
     try {
@@ -1240,14 +1205,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
 /* ------------------------------------------------------------------ *
- * ⑦-2 音效写回：认楼层 → 等插件写完台词 → 把标签插进正文
- *    楼层号只认插件自己报的（它写完正文会调 ctx.updateMessageBlock），
- *    包的是 SillyTavern.getContext 本身——酒馆每次都返回新对象，包实例没用。
+ * ⑦-2 音效写回：等插件把台词写进楼层 → 把音效/配乐标签插进去
+ *    只认一个事实：这次配音的台词已经出现在某层楼的正文里（楼层就是这么认的，
+ *    不猜、不等插件回调、不盯 DOM）。15 秒还找不到就放弃并说明原因。
  * ------------------------------------------------------------------ */
-  let extrasJob = null;          // 当前正在等的这次写回
   let extrasTrace = [];
 
-  /** 把这次音效写回的过程追加到页面底部的抓包框里（开着的时候才有） */
+  /** 把这次写回的过程追加到页面底部的抓包框里（开着抓包时才有） */
   function appendCatchTrace() {
     try {
       const box = doc.getElementById('stipn-catch');
@@ -1260,7 +1224,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { /* 忽略 */ }
   }
 
-  /** 配乐/音效规则里要看“这层楼正文有没有标签”时用的楼层：最近的角色回复 */
+  /** 规则里要看“这层楼正文有没有标签”时用的楼层：最近的角色回复 */
   function voiceFloor() {
     const chat = liveCtx()?.chat || [];
     const isReply = i => !!chat[i] && !chat[i].is_user && !chat[i].is_system;
@@ -1268,72 +1232,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     for (let i = chat.length - 1; i >= 0; i--) if (isReply(i)) return i;
     return -1;
   }
-
-  /**
-   * 插件写完某层楼的正文时会调 ctx.updateMessageBlock(id, message)（host-pictures 的 redrawMessage）。
-   * 包一层就能拿到**确切楼层号**，不用猜。
-   */
-  let lastBlockId = -1, lastBlockAt = 0;
-  const noteBlock = id => {
-    const n = Number(id);
-    if (!Number.isFinite(n) || n < 0) return;
-    lastBlockId = n;
-    lastBlockAt = Date.now();
-  };
-
-  /**
-   * 酒馆的 SillyTavern.getContext() 每调一次都返回**新对象**，所以不能包返回值的某个实例；
-   * 要包 getContext 本身，让每次返回的对象里那个 updateMessageBlock 都换成我们的。
-   * 插件 redrawMessage 里写的是 context().updateMessageBlock(...)，每次调用都会经过这里。
-   */
-  function installBlockWatch() {
-    try {
-      const st = top.SillyTavern;
-      if (!st || typeof st.getContext !== 'function') return false;
-      if (st.getContext.__stipnWatch) return true;
-      const orig = st.getContext;
-      const wrapped = function (...args) {
-        const ctx = orig.apply(this, args);
-        try {
-          if (ctx && typeof ctx.updateMessageBlock === 'function' && !ctx.updateMessageBlock.__stipnWatch) {
-            const fn = ctx.updateMessageBlock;
-            const mine = function (id, message, ...rest) {
-              noteBlock(id);
-              return fn.call(this, id, message, ...rest);
-            };
-            mine.__stipnWatch = true;
-            ctx.updateMessageBlock = mine;
-          }
-        } catch { /* 对象冻住就算了 */ }
-        return ctx;
-      };
-      wrapped.__stipnWatch = true;
-      st.getContext = wrapped;
-      log('已接管 SillyTavern.getContext，能直接拿到写入的楼层号');
-      return true;
-    } catch { return false; }
-  }
-
-  /** 万一 getContext 包不上（对象被冻住）：退一步看 DOM，哪个 .mes 被整个重画了就是哪层 */
-  function installDomWatch() {
-    try {
-      if (installBlockWatch()) return;
-      const chat = doc.getElementById('chat');
-      if (!chat || chat.__stipnBlockWatch) return;
-      chat.__stipnBlockWatch = true;
-      const mo = new MutationObserver(records => {
-        for (const r of records) {
-          const host = r.target?.closest?.('.mes[mesid]') || r.target?.parentElement?.closest?.('.mes[mesid]');
-          if (host) noteBlock(host.getAttribute('mesid'));
-        }
-      });
-      mo.observe(chat, {childList: true, subtree: true});
-      cleanups.push(() => { mo.disconnect(); try { delete chat.__stipnBlockWatch; } catch { /* 忽略 */ } });
-      log('没能接管 getContext，改用 DOM 观察楼层变化');
-    } catch { /* 忽略 */ }
-  }
-  /** 最近这一分钟内插件刚重画过的那层楼（配音写完就在这儿） */
-  const recentBlock = () => (lastBlockId >= 0 && Date.now() - lastBlockAt < 120000 ? lastBlockId : -1);
 
   /** 插件的显示开关：音效 / 背景音乐 / 隐藏正文声波，任何一个关着，标签写进正文也不会显示 */
   function renderSwitches() {
@@ -1343,6 +1241,26 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       bgm: !!s.music?.bgm && s.music.bgm !== 'off',
       hidden: s.general?.hideStoryWaves === true,
     };
+  }
+
+  /** 这一条台词是不是已经在这层楼里了（先比原文，再比去掉标点引号以后的样子） */
+  function rowIn(text, row) {
+    const voiced = String(row?.voiced || '').trim();
+    if (!voiced) return true;                     // 只有标签、没有台词的配音行不构成条件
+    if (text.includes(voiced)) return true;
+    return normText(text).includes(normText(voiced));
+  }
+
+  /** 这次配音落到哪层楼：正文里已经出现这次配音全部台词的最新一层 */
+  function findFloor(job) {
+    const chat = liveCtx()?.chat || [];
+    for (let i = chat.length - 1; i >= 0; i--) {
+      const m = chat[i];
+      if (!m || m.is_user || m.is_system) continue;
+      const text = String(m.mes ?? '');
+      if (job.rows.length ? job.rows.every(r => rowIn(text, r)) : text.trim()) return i;
+    }
+    return -1;
   }
 
   function maybeExtras(answer) {
@@ -1355,95 +1273,42 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     else if (sounds.length && !sw.sounds) extrasTrace.push('⚠ 插件里音效关着：音效标签写了也不会显示');
     else if (bgm && !sw.bgm) extrasTrace.push('⚠ 插件里背景音乐关着：配乐标签写了也不会显示');
     if (!sounds.length && !bgm) { extrasTrace.push('没有可写的标签'); appendCatchTrace(); return; }
-    // 楼层号等插件自己报（updateMessageBlock）；报之前先等着，不猜
-    extrasJob = {floor: -1, floors: [], rows, sounds, bgm, before: '', last: 0};
     appendCatchTrace();
-    waitExtras(extrasJob, Date.now());
+    waitFloor({rows, sounds, bgm}, Date.now());
   }
 
-  /** 在候选楼层里找“插件已经把台词写进去”的那一层 */
-  function findWritten(job) {
-    const chat = liveCtx()?.chat || [];
-    for (const i of job.floors) {
-      const m = chat[i];
-      if (!m || m.is_user || m.is_system) continue;
-      const text = String(m.mes ?? '');
-      if (job.rows.length ? job.rows.every(r => text.includes(r.voiced)) : text) return i;
-    }
-    return -1;
-  }
-
-  /** 等插件报楼层号并写完正文（写完会调 updateMessageBlock，那一行拿到的是确切楼层） */
-  function waitExtras(job, started) {
-    if (extrasJob !== job) return;
-    try { waitExtrasTick(job, started); } catch (e) { extrasJob = null; warn('等待台词落盘', e); }
-  }
-
-  function waitExtrasTick(job, started) {
-    const chat = liveCtx()?.chat || [];
-    // 这次开始之后插件报的号才算数；报的是 user/系统楼层就不认
-    if (lastBlockId >= 0 && lastBlockAt >= started - 1000 && chat[lastBlockId] && !chat[lastBlockId].is_user && !chat[lastBlockId].is_system) {
-      if (job.floor !== lastBlockId) {
-        job.floor = lastBlockId;
-        job.floors = [lastBlockId];
-        job.before = '';
-        job.last = 0;
-        extrasTrace.push(`插件报来第 ${lastBlockId + 1} 楼`); appendCatchTrace();
-      }
-    }
-    const hit = findWritten(job);
-    if (hit >= 0) {
-      job.floor = hit;
-      const text = String(chat[hit]?.mes ?? '');
-      if (text !== job.before) { job.last = Date.now(); job.before = text; }
-    }
-    const done = job.rows.length
-      ? hit >= 0 && job.last && Date.now() - job.last > 500
-      // 只有标签、没有台词行：等插件报号就够了
-      : job.floor >= 0 && Date.now() - started > 1500;
-    if (done) {
-      extrasTrace.push(`写到第 ${job.floor + 1} 楼（角色回复）`); appendCatchTrace();
-      extrasJob = null; commitExtras(job); return;
-    }
-    if (Date.now() - started > 90000) {
-      extrasTrace.push(job.floor >= 0 ? '等台词落盘超时（90 秒），仍然试着写' : '等了 90 秒也没收到插件的楼层号，这次不写');
+  /** 插件在自己那次生成里写完正文，等它落盘（最多 15 秒）；楼层用正文里的台词认 */
+  const WAIT_MS = 15000;
+  function waitFloor(job, started) {
+    const floor = findFloor(job);
+    if (floor >= 0) { writeExtras(job, floor); return; }
+    if (Date.now() - started >= WAIT_MS) {
+      extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒，正文里一直没出现这次配音的台词，这次不写`);
       appendCatchTrace();
-      extrasJob = null;
-      if (job.floor >= 0) commitExtras(job);
       return;
     }
-    setTimeout(() => waitExtras(job, started), 300);
+    setTimeout(() => waitFloor(job, started), 400);
   }
 
-  /**
-   * 把音效标签排进正文（纯函数，不写任何东西）。
-   * job: {rows: [{said, voiced}], sounds: [{said, n, tag, row}], bgm: string}
-   * 返回 {text, added, skipped}
-   */
-
-  function commitExtras(job) {
+  function writeExtras(job, floor) {
     try {
-      const c = liveCtx(), m = c?.chat?.[job.floor];
-      if (!m) return;
+      const c = liveCtx(), m = c?.chat?.[floor];
+      if (!m) { extrasTrace.push(`第 ${floor + 1} 楼不存在，放弃`); appendCatchTrace(); return; }
       // 绝不往 user / 系统楼层写：转述局面下两边文字一样，认错就会写错地方
       if (m.is_user || m.is_system) { extrasTrace.push('目标楼层是 user 消息，放弃写入'); appendCatchTrace(); return; }
       const plan = planExtras(m.mes, job);
-      const text = plan.text, added = plan.added, skipped = plan.skipped;
-      extrasTrace.push(`写入：新增 ${added} 个，正文里已有 ${skipped} 个`); appendCatchTrace();
-      if (!added) return;
-      m.mes = text;
-      if (Array.isArray(m.swipes) && m.swipe_id != null) m.swipes[m.swipe_id] = text;
-      try { c.updateMessageBlock?.(job.floor, m); } catch (e) { warn('重画楼层', e); }
-      Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true}));
-      // 写完回头看一眼：插件如果又用自己的版本覆盖回去，这里会显示“被覆盖”
-      setTimeout(() => {
-        try {
-          const now = String(liveCtx()?.chat?.[job.floor]?.mes ?? '');
-          const mine = [...job.sounds.map(s => s.tag), job.bgm].filter(t => t && now.includes(t)).length;
-          extrasTrace.push(`复核：正文里还有 ${mine} 个标签${mine ? '' : '（被插件覆盖回去了）'}`); appendCatchTrace();
-        } catch (e) { warn('复核正文', e); }
-      }, 1500);
-      try { top.toastr?.info?.(added > 1 ? `顺手写进 ${added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 没装 toastr 就算了 */ }
+      if (!plan.added) {
+        extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
+        appendCatchTrace();
+        return;
+      }
+      m.mes = plan.text;
+      if (Array.isArray(m.swipes) && m.swipe_id != null) m.swipes[m.swipe_id] = plan.text;
+      try { c.updateMessageBlock?.(floor, m); } catch (e) { warn('重画楼层', e); }
+      try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
+      extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
+      appendCatchTrace();
+      try { top.toastr?.info?.(plan.added > 1 ? `顺手写进 ${plan.added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 没装 toastr 就算了 */ }
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }
 
@@ -1737,7 +1602,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try { if (top.fetch?.__stipnCapture && originalFetch) top.fetch = originalFetch; } catch { /* 忽略 */ }
     originalFetch = null;
     installFetchHook();
-    installDomWatch();
   }
 
   /** 手动热更新：抓最新脚本就地替换（脚本自己会先 stop 旧版），带 cache-buster 绕开 CDN 缓存 */
@@ -2455,9 +2319,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     watchMenus();
     installHiddenVoice();
     installFetchHook();
-    installDomWatch();
-    setTimeout(installBlockWatch, 3000);      // 扩展可能比补丁晚加载
-    setTimeout(installBlockWatch, 9000);
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);

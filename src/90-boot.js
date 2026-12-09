@@ -5,9 +5,6 @@
     watchMenus();
     installHiddenVoice();
     installFetchHook();
-    installDomWatch();
-    setTimeout(installBlockWatch, 3000);      // 扩展可能比补丁晚加载
-    setTimeout(installBlockWatch, 9000);
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
