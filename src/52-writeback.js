@@ -4,6 +4,7 @@
  *    不猜、不等插件回调、不盯 DOM）。15 秒还找不到就放弃并说明原因。
  * ------------------------------------------------------------------ */
   let extrasTrace = [];
+  let extrasJobInfo = null;      // {done,total}：菜单标签上显示配音进度
 
   /** 小胶囊上那个「日志」按钮：把这次的过程摊出来看 */
   function openExtrasLog() {
@@ -101,12 +102,14 @@
     // 进度：这一层楼里已经落盘了几句台词
     if (job.rows.length && done !== job.done) {
       job.done = done;
+      if (extrasJobInfo) extrasJobInfo.done = done;
       showChip(`${job.label} 在生成语音（${done}/${job.rows.length}）`);
     }
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
       appendCatchTrace();
       voiceBusy = false;
+      extrasJobInfo = null;
       showChip(`${job.label} 没写进去（${why}）`);
       return;
     }
@@ -133,6 +136,7 @@
     extrasTrace.push(`标签：${summary}`);
     appendCatchTrace();
     showChip(`${label} 在生成语音（0/${rows.length}）`);
+    extrasJobInfo = {done: 0, total: rows.length};
     waitFloor({rows, sounds, bgm, summary, label, done: -1}, Date.now());
   }
 
@@ -147,6 +151,7 @@
         extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
         appendCatchTrace();
         voiceBusy = false;
+        extrasJobInfo = null;
         showChip(`${job.label} 已写回 · 正文里已经有这些标签`);
         return;
       }
@@ -157,6 +162,7 @@
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
       voiceBusy = false;
+      extrasJobInfo = null;
       showChip(`${job.label} 已写回 ${plan.added}（${job.summary}）`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }

@@ -169,7 +169,7 @@
     log.setAttribute('data-log', '');
     log.textContent = '日志';
     log.title = '看这次配音的详细过程';
-    log.style.cssText = 'all:unset!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;height:16px!important;min-height:0!important;padding:0 5px!important;border:1px solid #5a5a72!important;border-radius:5px!important;background:#22222e!important;color:#e8e8ef!important;font:10px/1 system-ui!important;cursor:pointer!important';
+    log.style.cssText = 'all:unset!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;height:16px!important;min-height:0!important;padding:0 5px!important;border:0!important;border-radius:5px!important;background:#2a2a38!important;color:#e8e8ef!important;font:10px/1 system-ui!important;cursor:pointer!important';
     log.addEventListener('click', () => { try { openExtrasLog(); } catch { /* 忽略 */ } });
     const close = doc.createElement('button');
     close.type = 'button';
@@ -211,6 +211,21 @@
       try { top.localStorage.setItem('stipn.chip.pos', JSON.stringify({left: el.offsetLeft, top: el.offsetTop})); } catch { /* 忽略 */ }
     });
     return el;
+  }
+
+  /** 原生 info/success 弹窗：DOM 一出现就摘掉（别人用 bind 存了 toastr 引用也拦得住） */
+  function watchNativeToasts() {
+    try {
+      const kill = root => {
+        for (const el of root.querySelectorAll ? root.querySelectorAll('.toast-info,.toast-success') : []) el.remove();
+        if (root.classList && (root.classList.contains('toast-info') || root.classList.contains('toast-success'))) root.remove();
+      };
+      const mo = new MutationObserver(records => {
+        for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) kill(n);
+      });
+      mo.observe(doc.body, {childList: true, subtree: true});
+      cleanups.push(() => mo.disconnect());
+    } catch { /* 忽略 */ }
   }
 
   /**
@@ -368,7 +383,7 @@
       }
       let response;
       try { response = await original.call(this, input, sent); }
-      catch (e) { if (voicing) hideChip(); throw e; }
+      catch (e) { if (voicing) showChip(`${floorLabel(voiceTarget)} 请求出错（${e && e.message || '网络错误'}）`); throw e; }
       try {
         if (voicing) {
           response.clone().text().then(text => {
@@ -389,7 +404,7 @@
               showCatch(report, focus);
             }
             maybeExtras(answer);
-          }).catch(e => { hideChip(); warn('读取配音返回', e, {toast: true}); });
+          }).catch(e => { warn('读取配音返回', e, {toast: true}); });
         }
       } catch { /* 忽略 */ }
       return response;

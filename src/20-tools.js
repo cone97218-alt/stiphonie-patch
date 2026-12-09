@@ -53,3 +53,66 @@
       }
     }
   }
+
+  /* ------------------------------------------------------------------ *
+   * ④-2 工具菜单整理：把「更多语音操作」里的东西提出来，按固定顺序排
+   *    顺序：标注台词 / 台词小窗 / 整楼播放 / 整楼生成语音 / 从这层看视觉小说
+   *    顺便把楼层号（和配音进度）写进标签里。
+   * ------------------------------------------------------------------ */
+  const TOOL_ORDER = ['重新标注台词', '台词小窗', '整楼播放', '整楼生成语音', '从这层看视觉小说'];
+  const TOOL_NAME = {'重新标注台词': '标注台词'};
+
+  function toolLabel(btn) {
+    const raw = btn.dataset.stipnName || btn.textContent.trim();
+    const name = TOOL_NAME[raw] || raw;
+    if (raw === '重新标注台词') return `${name} · ${floorLabel(voiceTarget)}`;
+    if (raw === '整楼生成语音') {
+      const p = typeof extrasJobInfo === 'object' && extrasJobInfo ? `（${extrasJobInfo.done}/${extrasJobInfo.total}）` : '';
+      return `${name} · ${floorLabel(voiceTarget)}${p}`;
+    }
+    return name;
+  }
+
+  function installToolsMenuMerge() {
+    try {
+      if (doc.__stipnToolMenu) return;
+      doc.__stipnToolMenu = true;
+      const byName = (list, name) => list.find(b => (b.dataset.stipnName || b.textContent.trim()) === name);
+      const merge = menu => {
+        const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
+        const more = byName(btns, '更多语音操作');
+        if (!more) return;
+        btns.forEach(b => { if (!b.dataset.stipnName) b.dataset.stipnName = b.textContent.trim(); });
+        more.click();                       // 展开子菜单（插件会把菜单内容换掉）
+        setTimeout(() => {
+          try {
+            const sub = doc.querySelector('.sttts-context-menu');
+            if (!sub) return;
+            const subs = [...sub.querySelectorAll('button[role="menuitem"]')];
+            if (!subs.length) return;
+            subs.forEach(b => { if (!b.dataset.stipnName) b.dataset.stipnName = b.textContent.trim(); });
+            const pool = [...subs, ...btns.filter(b => b !== more)];
+            const ordered = [];
+            for (const name of TOOL_ORDER) { const b = byName(pool, name); if (b && !ordered.includes(b)) ordered.push(b); }
+            for (const b of pool) if (!ordered.includes(b)) ordered.push(b);
+            sub.textContent = '';
+            for (const b of ordered) { b.textContent = toolLabel(b); sub.append(b); }
+            sub.dataset.stipnMerged = '1';
+          } catch { /* 忽略 */ }
+        }, 90);
+      };
+      const mo = new MutationObserver(() => {
+        const menu = doc.querySelector('.sttts-context-menu');
+        if (!menu || menu.dataset.stipnMerged === '1') return;
+        const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
+        if (!btns.some(b => b.textContent.trim() === '更多语音操作')) {
+          // 已经是合并后的菜单（或者没有更多语音操作）：只补标签
+          btns.forEach(b => { if (b.dataset.stipnName) b.textContent = toolLabel(b); });
+          return;
+        }
+        merge(menu);
+      });
+      mo.observe(doc.body, {childList: true, subtree: true});
+      cleanups.push(() => mo.disconnect());
+    } catch { /* 忽略 */ }
+  }

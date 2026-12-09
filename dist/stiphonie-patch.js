@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.11';
+  const VERSION = '1.21.12';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -271,6 +271,69 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         log('「更多」容器把按钮带偏了（dx=' + Math.round(dx) + ' dy=' + Math.round(dy) + '），改回原位');
       }
     }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ④-2 工具菜单整理：把「更多语音操作」里的东西提出来，按固定顺序排
+   *    顺序：标注台词 / 台词小窗 / 整楼播放 / 整楼生成语音 / 从这层看视觉小说
+   *    顺便把楼层号（和配音进度）写进标签里。
+   * ------------------------------------------------------------------ */
+  const TOOL_ORDER = ['重新标注台词', '台词小窗', '整楼播放', '整楼生成语音', '从这层看视觉小说'];
+  const TOOL_NAME = {'重新标注台词': '标注台词'};
+
+  function toolLabel(btn) {
+    const raw = btn.dataset.stipnName || btn.textContent.trim();
+    const name = TOOL_NAME[raw] || raw;
+    if (raw === '重新标注台词') return `${name} · ${floorLabel(voiceTarget)}`;
+    if (raw === '整楼生成语音') {
+      const p = typeof extrasJobInfo === 'object' && extrasJobInfo ? `（${extrasJobInfo.done}/${extrasJobInfo.total}）` : '';
+      return `${name} · ${floorLabel(voiceTarget)}${p}`;
+    }
+    return name;
+  }
+
+  function installToolsMenuMerge() {
+    try {
+      if (doc.__stipnToolMenu) return;
+      doc.__stipnToolMenu = true;
+      const byName = (list, name) => list.find(b => (b.dataset.stipnName || b.textContent.trim()) === name);
+      const merge = menu => {
+        const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
+        const more = byName(btns, '更多语音操作');
+        if (!more) return;
+        btns.forEach(b => { if (!b.dataset.stipnName) b.dataset.stipnName = b.textContent.trim(); });
+        more.click();                       // 展开子菜单（插件会把菜单内容换掉）
+        setTimeout(() => {
+          try {
+            const sub = doc.querySelector('.sttts-context-menu');
+            if (!sub) return;
+            const subs = [...sub.querySelectorAll('button[role="menuitem"]')];
+            if (!subs.length) return;
+            subs.forEach(b => { if (!b.dataset.stipnName) b.dataset.stipnName = b.textContent.trim(); });
+            const pool = [...subs, ...btns.filter(b => b !== more)];
+            const ordered = [];
+            for (const name of TOOL_ORDER) { const b = byName(pool, name); if (b && !ordered.includes(b)) ordered.push(b); }
+            for (const b of pool) if (!ordered.includes(b)) ordered.push(b);
+            sub.textContent = '';
+            for (const b of ordered) { b.textContent = toolLabel(b); sub.append(b); }
+            sub.dataset.stipnMerged = '1';
+          } catch { /* 忽略 */ }
+        }, 90);
+      };
+      const mo = new MutationObserver(() => {
+        const menu = doc.querySelector('.sttts-context-menu');
+        if (!menu || menu.dataset.stipnMerged === '1') return;
+        const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
+        if (!btns.some(b => b.textContent.trim() === '更多语音操作')) {
+          // 已经是合并后的菜单（或者没有更多语音操作）：只补标签
+          btns.forEach(b => { if (b.dataset.stipnName) b.textContent = toolLabel(b); });
+          return;
+        }
+        merge(menu);
+      });
+      mo.observe(doc.body, {childList: true, subtree: true});
+      cleanups.push(() => mo.disconnect());
+    } catch { /* 忽略 */ }
   }
 
   /* ------------------------------------------------------------------ *
@@ -848,7 +911,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     log.setAttribute('data-log', '');
     log.textContent = '日志';
     log.title = '看这次配音的详细过程';
-    log.style.cssText = 'all:unset!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;height:16px!important;min-height:0!important;padding:0 5px!important;border:1px solid #5a5a72!important;border-radius:5px!important;background:#22222e!important;color:#e8e8ef!important;font:10px/1 system-ui!important;cursor:pointer!important';
+    log.style.cssText = 'all:unset!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;height:16px!important;min-height:0!important;padding:0 5px!important;border:0!important;border-radius:5px!important;background:#2a2a38!important;color:#e8e8ef!important;font:10px/1 system-ui!important;cursor:pointer!important';
     log.addEventListener('click', () => { try { openExtrasLog(); } catch { /* 忽略 */ } });
     const close = doc.createElement('button');
     close.type = 'button';
@@ -890,6 +953,21 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       try { top.localStorage.setItem('stipn.chip.pos', JSON.stringify({left: el.offsetLeft, top: el.offsetTop})); } catch { /* 忽略 */ }
     });
     return el;
+  }
+
+  /** 原生 info/success 弹窗：DOM 一出现就摘掉（别人用 bind 存了 toastr 引用也拦得住） */
+  function watchNativeToasts() {
+    try {
+      const kill = root => {
+        for (const el of root.querySelectorAll ? root.querySelectorAll('.toast-info,.toast-success') : []) el.remove();
+        if (root.classList && (root.classList.contains('toast-info') || root.classList.contains('toast-success'))) root.remove();
+      };
+      const mo = new MutationObserver(records => {
+        for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) kill(n);
+      });
+      mo.observe(doc.body, {childList: true, subtree: true});
+      cleanups.push(() => mo.disconnect());
+    } catch { /* 忽略 */ }
   }
 
   /**
@@ -1047,7 +1125,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       }
       let response;
       try { response = await original.call(this, input, sent); }
-      catch (e) { if (voicing) hideChip(); throw e; }
+      catch (e) { if (voicing) showChip(`${floorLabel(voiceTarget)} 请求出错（${e && e.message || '网络错误'}）`); throw e; }
       try {
         if (voicing) {
           response.clone().text().then(text => {
@@ -1068,7 +1146,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
               showCatch(report, focus);
             }
             maybeExtras(answer);
-          }).catch(e => { hideChip(); warn('读取配音返回', e, {toast: true}); });
+          }).catch(e => { warn('读取配音返回', e, {toast: true}); });
         }
       } catch { /* 忽略 */ }
       return response;
@@ -1390,6 +1468,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
  *    不猜、不等插件回调、不盯 DOM）。15 秒还找不到就放弃并说明原因。
  * ------------------------------------------------------------------ */
   let extrasTrace = [];
+  let extrasJobInfo = null;      // {done,total}：菜单标签上显示配音进度
 
   /** 小胶囊上那个「日志」按钮：把这次的过程摊出来看 */
   function openExtrasLog() {
@@ -1487,12 +1566,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     // 进度：这一层楼里已经落盘了几句台词
     if (job.rows.length && done !== job.done) {
       job.done = done;
+      if (extrasJobInfo) extrasJobInfo.done = done;
       showChip(`${job.label} 在生成语音（${done}/${job.rows.length}）`);
     }
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
       appendCatchTrace();
       voiceBusy = false;
+      extrasJobInfo = null;
       showChip(`${job.label} 没写进去（${why}）`);
       return;
     }
@@ -1519,6 +1600,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     extrasTrace.push(`标签：${summary}`);
     appendCatchTrace();
     showChip(`${label} 在生成语音（0/${rows.length}）`);
+    extrasJobInfo = {done: 0, total: rows.length};
     waitFloor({rows, sounds, bgm, summary, label, done: -1}, Date.now());
   }
 
@@ -1533,6 +1615,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
         appendCatchTrace();
         voiceBusy = false;
+        extrasJobInfo = null;
         showChip(`${job.label} 已写回 · 正文里已经有这些标签`);
         return;
       }
@@ -1543,6 +1626,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
       voiceBusy = false;
+      extrasJobInfo = null;
       showChip(`${job.label} 已写回 ${plan.added}（${job.summary}）`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }
@@ -2563,7 +2647,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     installHiddenVoice();
     installFetchHook();
     installFloorWatch();
-    muteToasts(true);                 // 原生 info/success 弹窗一律不弹：补丁自己的走小胶囊，别人的直接压掉
+    muteToasts(true);
+    watchNativeToasts();
+    installToolsMenuMerge();                 // 原生 info/success 弹窗一律不弹：补丁自己的走小胶囊，别人的直接压掉
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded > 0) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
