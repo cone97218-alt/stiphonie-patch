@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.4';
+  const VERSION = '1.21.5';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1436,11 +1436,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     listPath: 'data', idPath: 'id', titlePath: 'song', artistPath: 'singer',
     urlPath: 'data.url', lyricPath: 'data.lrc',
   });
-  /** 验证过能出链接的是 QQ 这条（网易云那条对方服务端有时给空链接，留着当备胎） */
+  /**
+   * 验证过能稳定出链接的只有 QQ 这条（网易云走落月时同一首经常给空链接，
+   * 而且 GD 那条也在搜网易云，同一首被搜两次更容易撞限流，所以不再加落月网易云）
+   */
   const LUOYUE_SOURCES = [
     luoyueSource('ly-qq', '落月API · QQ音乐', 'tencent', 8),
-    luoyueSource('ly-netease', '落月API · 网易云', 'netease', 3),
   ];
+  /** 以前加过、现在不该再留的音源 id（升上来的时候顺手收掉） */
+  const RETIRED_IDS = ['ly-netease'];
 
   const ALL_SOURCES = () => [...LUOYUE_SOURCES, ...GD_SOURCES];
 
@@ -1455,24 +1459,28 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try {
       const music = ttsSettings()?.music;
       if (!music || !Array.isArray(music.sources)) return 0;
+      let changed = false;
+      // 以前版本加过、现在不再需要的音源：收掉（网易云由 GD 那条负责，免得同一首被搜两次）
+      const kept = music.sources.filter(x => !RETIRED_IDS.includes(x?.id));
+      if (kept.length !== music.sources.length) { music.sources = kept; changed = true; }
       // 落月放在前面：GD 的搜索接口坏了先试能用的那个
       for (const src of LUOYUE_SOURCES) {
         if (music.sources.some(x => x?.id === src.id)) continue;
         try { if (!quiet && top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
         music.sources.unshift({...src});
         try { top.localStorage.setItem('stipn.gdSource.' + src.id, '1'); } catch { /* 忽略 */ }
-        added++;
+        added++; changed = true;
       }
       for (const src of GD_SOURCES) {
         if (music.sources.some(x => x?.id === src.id)) continue;
         try { if (!quiet && top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
         music.sources.push({...src});
         try { top.localStorage.setItem('stipn.gdSource.' + src.id, '1'); } catch { /* 忽略 */ }
-        added++;
+        added++; changed = true;
       }
-      if (!added) return 0;
+      if (!changed) return 0;
       Promise.resolve(liveCtx()?.saveSettingsDebounced?.()).catch(() => { /* 存不上就下次 */ });
-      return added;
+      return added || (changed ? -1 : 0);   // -1 = 只是清理，没有新增
     } catch { return 0; }
   }
 
@@ -1533,7 +1541,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'注入', path:'voiceExtras.bgm', label:'配音时补配乐', type:'switch', need:'bgm', hint:'手动配音那一次请求里加配乐规则，写回的 <bgm> 放正文最前面'},
     {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
-    {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐 + 网易云）和 GD 音乐台，刷新一次可见"},
+    {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐）和 GD 音乐台（网易云 / JOOX），刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'publicApi', label:'目录插件接口', type:'switch', hint:"给目录/楼层管理类插件用的只读接口（apiVersion 5），关掉就还原插件原本的 window.stIphonie"},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条。默认关；关掉时底部那个黑框会立刻收掉"},
@@ -1828,7 +1836,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         },
         run(item) {
           if (item.action === 'gd') {
-            const n = addGdSource();
+            const n = Math.max(0, addGdSource());
             const live = seedLive();
             const total = sourceCount();
             top.toastr?.info?.(live
@@ -2321,8 +2329,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     installFetchHook();
     const seeded = seedMusicSource(false);
     seedLive();
-    if (seeded) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
-    setTimeout(() => { if (seedMusicSource(false)) seedLive(); }, 4000);   // 插件设置可能还没加载好，再试一次
+    if (seeded > 0) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
+    setTimeout(() => { if (seedMusicSource(false) !== 0) seedLive(); }, 4000);   // 插件设置可能还没加载好，再试一次
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     loadCoreRules();
     mountWand();

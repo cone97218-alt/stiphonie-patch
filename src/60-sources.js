@@ -33,11 +33,15 @@
     listPath: 'data', idPath: 'id', titlePath: 'song', artistPath: 'singer',
     urlPath: 'data.url', lyricPath: 'data.lrc',
   });
-  /** 验证过能出链接的是 QQ 这条（网易云那条对方服务端有时给空链接，留着当备胎） */
+  /**
+   * 验证过能稳定出链接的只有 QQ 这条（网易云走落月时同一首经常给空链接，
+   * 而且 GD 那条也在搜网易云，同一首被搜两次更容易撞限流，所以不再加落月网易云）
+   */
   const LUOYUE_SOURCES = [
     luoyueSource('ly-qq', '落月API · QQ音乐', 'tencent', 8),
-    luoyueSource('ly-netease', '落月API · 网易云', 'netease', 3),
   ];
+  /** 以前加过、现在不该再留的音源 id（升上来的时候顺手收掉） */
+  const RETIRED_IDS = ['ly-netease'];
 
   const ALL_SOURCES = () => [...LUOYUE_SOURCES, ...GD_SOURCES];
 
@@ -52,24 +56,28 @@
     try {
       const music = ttsSettings()?.music;
       if (!music || !Array.isArray(music.sources)) return 0;
+      let changed = false;
+      // 以前版本加过、现在不再需要的音源：收掉（网易云由 GD 那条负责，免得同一首被搜两次）
+      const kept = music.sources.filter(x => !RETIRED_IDS.includes(x?.id));
+      if (kept.length !== music.sources.length) { music.sources = kept; changed = true; }
       // 落月放在前面：GD 的搜索接口坏了先试能用的那个
       for (const src of LUOYUE_SOURCES) {
         if (music.sources.some(x => x?.id === src.id)) continue;
         try { if (!quiet && top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
         music.sources.unshift({...src});
         try { top.localStorage.setItem('stipn.gdSource.' + src.id, '1'); } catch { /* 忽略 */ }
-        added++;
+        added++; changed = true;
       }
       for (const src of GD_SOURCES) {
         if (music.sources.some(x => x?.id === src.id)) continue;
         try { if (!quiet && top.localStorage.getItem('stipn.gdSource.' + src.id) === '1') continue; } catch { /* 无痕模式 */ }
         music.sources.push({...src});
         try { top.localStorage.setItem('stipn.gdSource.' + src.id, '1'); } catch { /* 忽略 */ }
-        added++;
+        added++; changed = true;
       }
-      if (!added) return 0;
+      if (!changed) return 0;
       Promise.resolve(liveCtx()?.saveSettingsDebounced?.()).catch(() => { /* 存不上就下次 */ });
-      return added;
+      return added || (changed ? -1 : 0);   // -1 = 只是清理，没有新增
     } catch { return 0; }
   }
 
