@@ -11,6 +11,7 @@
 | ⑦ | 默认音源 | 设置 → 音乐 里没有音源时，自动加「落月API」（QQ音乐 + 网易云）和「GD音乐台」 |
 | ⑧ | 正文干净 | 正文请求里剪掉「音效 / 配乐 / 台词」三段规则，标签只在手动配音那次请求里出现 |
 | ⑨ | 控制面板 | 酒馆的 **魔法棒菜单 →「手机补丁」**：Vue 面板，逐项开关，改完即时生效并存本地 |
+| ⑩ | 额外音效包 | 把仓库 `sfx/` 里那 123 个声音（95 个名字：雨声、心跳、口交吮吸…）并进插件的音效库，**手机不用手动导入**；音频播到哪个才从 CDN 下哪个，不占存储 |
 
 ## 安装
 
@@ -38,6 +39,7 @@ tools:     { enabled, iconScale, hideDrawInMenu }
 hiddenVoice: { enabled, write, render }
 voiceExtras: { enabled, sounds, bgm }
 defaultSource: { enabled, id }
+extraSounds: true
 storyPrompt: { strip, all }
 debug:     false
 ```
@@ -142,6 +144,25 @@ GD 前缀 `https://music-api.gdstudio.xyz/api.php?`，歌词 `types=lyric&source
 - 面板那个按钮：手机面板开着时走扩展自己的设置接口直接存（当场生效）；没开就写进酒馆的设置再自动刷新一次页面。
   扩展运行中的那份设置是它自己的副本，只改酒馆存的那份当场是看不见的——**这一点以前没处理，所以会出现「说加过了但列表没变」**。
 - 两个都是第三方公开服务（[落月API](https://api.vkeys.cn)、[GD音乐台](https://music.gdstudio.xyz)），按各自声明**仅供个人学习试听，禁止下载/传播/商用**，用它即表示同意。
+
+## ⑩ 额外音效包（pjy）
+
+插件只能播「自带包 `sounds/pack.json` ＋ 自己在音效 App 里导入的声音」。手机上一个个导入太麻烦，
+所以这批声音放在本仓库 `sfx/` 下，由补丁并进自带包：
+
+- **并进 pack.json**：补丁在 `fetch` 上截插件读 `sounds/pack.json` 的那一次，把它自己的 445 行原样保留，
+  再追加 123 行（`file` 写成 `pjy0001.mp3` 这种名字，字节其实是 `sfx/pjy0001.*`）。
+  名字、类型（氛围音 / 音效）、多版本轮播全都走插件自己的逻辑，和自带声音没有区别。
+- **音频从 CDN 取**：插件照 `sounds/pjy0001.mp3` 来取文件时，补丁改从
+  `cdn.jsdelivr.net`（不通就 fastly / gcore / statically / raw 依次试）取 `sfx/pjy0001.ogg`。
+  浏览器解码看内容不看后缀，所以 mp3 / ogg / wav 混着放没问题；**播到哪个才下哪个**，不占手机存储。
+  换源或测试：`localStorage.setItem('stipn.soundBase', 'https://…/sfx/')`。
+- **去重**：和自带包重名的 27 个名字（办公室、餐厅、雷雨、房间、敲门、枪声…）直接跳过。
+  同名的多档（`心跳-1/2/3档`、`正常抽插-1..4档`）合成一个名字的多个版本；文件名里的 `_` 去掉。
+- **进名单**：这 95 个新名字也会进 `{{氛围音}}` / `{{音效}}` / `{{名单}}`（上限抬到 300 个），
+  模型写 `<ambience>雨声</ambience>`、`<sfx>微信</sfx>` 都能对上。
+- 面板「其他 → 合并额外音效包」可以关掉（关掉后 `pack.json` 原样透传，一个字节都不改）。
+- 音频文件只在本机和 CDN 之间用；不写进聊天、不进提示词。
 
 ## ⑨ 控制面板
 
@@ -249,7 +270,8 @@ src/
   20-tools.js     ④ 工具按钮搬家
   25-menu.js      ④-2 菜单屏蔽
   30-hidden.js    ④-3 隐藏楼层
-  40-capture.js   ⑤ 抓配音请求
+  40-capture.js   ⑤ 抓配音请求（+ ⑩ 截 pack.json / 转取 CDN 音频）
+  48-soundpack.js ⑩ 额外音效包：清单 + 名单合并
   50-extras.js    ⑦ 音效规则 + 解析（含 @pure 纯函数区：正则、readExtras、planExtras、规则文案）
   52-writeback.js ⑦-2 音效写回（认楼层 → 等台词落盘 → 提交）
   55-strip.js     ⑦-0 正文请求里剪掉规则
