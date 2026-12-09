@@ -80,8 +80,13 @@
     return typeof t === 'string' ? t : '';
   };
 
-  /** 这一楼会不会被 decorate() 打上 [data-sttts-line]（与扩展同一判断） */
-  const plannedVoice = m => !!m && !m.is_user && !m.is_system && textHasVoice(messageText(m));
+  /**
+   * 这一楼算不算“有语音”：扩展自己只会 decorate 非隐藏楼层，但补丁开着
+   * 「隐藏层配音」（OPTIONS.hiddenVoice）时，隐藏楼层（is_system）照样能配音、
+   * 声波也会画出来，所以对目录/楼层管理类插件也要算作有语音——否则它们在目录里
+   * 看不到这一层，用户以为配丢了。
+   */
+  const plannedVoice = m => !!m && !m.is_user && (!m.is_system || hiddenOn()) && textHasVoice(messageText(m));
 
   function hasFloorVoice(mesId) {
     try {
