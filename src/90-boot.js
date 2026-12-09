@@ -13,6 +13,7 @@
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     loadCoreRules();
     mountWand();
+    mountDock();
     let tries = 0;
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }

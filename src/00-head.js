@@ -89,8 +89,16 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.17';
+  const VERSION = '1.21.18';
   const CSS_ID = 'stipn-patch-css';
+  /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
+  const logBook = [];
+  function pushLog(kind, text) {
+    try {
+      logBook.push({t: Date.now(), kind: String(kind || '信息'), text: String(text || '').replace(/<[^>]+>/g, '')});
+      if (logBook.length > 400) logBook.splice(0, logBook.length - 400);
+    } catch { /* 忽略 */ }
+  }
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
   const top = (() => {
@@ -121,7 +129,7 @@
     const now = Date.now();
     if ((lastWarn.get(where) || 0) > now - 30000) return;
     lastWarn.set(where, now);
-    try { top.toastr?.warning?.(`${where}：${msg}`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ }
+    pushLog('出错', `${where}：${msg}`);
   }
 
   const num = x => +Number(x).toFixed(2);

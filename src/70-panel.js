@@ -6,7 +6,7 @@
   /** 出厂值：面板只存“和它不一样”的项 */
   const PANEL_DEFAULTS = JSON.parse(JSON.stringify(OPTIONS));
   const WAND_ID = 'stipn-wand-entry';
-  const PANEL_TABS = ['现状', '外观', '菜单', '隐藏楼层', '注入', '音乐', '其他'];
+  const PANEL_TABS = ['现状', '外观', '菜单', '隐藏楼层', '注入', '音乐', '其他', '日志'];
   // parent：总开关关掉时，这一项变灰不可点
   const PANEL_ITEMS = [
     {tab:'外观', path:'waves.enabled', label:'接管声波', type:'switch', hint:"让补丁接管声波外观：缩小、平滑、颜色"},
@@ -392,6 +392,18 @@
           if (on('hiddenVoice.enabled') && !on('hiddenVoice.write')) warns.push('隐藏楼能看见标签，但配不了音（「允许生成配音」关着）');
           return {lines, warns};
         },
+        logView() {
+          const list = logBook.slice(-150).reverse();
+          const row = e => h('div', {class: 'stipn-note'}, [
+            h('span', {class: 'stipn-mark'}, String(e.kind || '信').slice(0, 1)),
+            h('span', {}, new Date(e.t).toTimeString().slice(0, 8) + '  ' + e.text),
+          ]);
+          return [
+            h('div', {class: 'stipn-note ' + 'stipn-warn'}, [h('span', {class: 'stipn-mark'}, '·'), h('span', {}, '共 ' + logBook.length + ' 条，新的在上面')]),
+            h('button', {type: 'button', class: 'stipn-mini', onClick: () => { logBook.length = 0; this.tab = '现状'; setTimeout(() => { this.tab = '日志'; }, 30); }}, '清空'),
+            ...list.map(row),
+          ];
+        },
         summaryView() {
           const {lines, warns} = this.summary();
           const row = (text, cls, mark) => h('div', {class: 'stipn-note ' + cls}, [h('span', {class: 'stipn-mark'}, mark), h('span', {}, text)]);
@@ -508,7 +520,7 @@
               h('button', {type: 'button', title: '关闭', onClick: () => this.close()}, '×'),
             ]),
             h('div', {class: 'stipn-tabs'}, PANEL_TABS.map(t => h('button', {type: 'button', 'data-on': t === this.tab ? '1' : '0', onClick: () => { this.tab = t; }}, t))),
-            h('div', {class: 'stipn-body'}, this.tab === '现状' ? this.summaryView() : PANEL_ITEMS.map(item => this.row(item)).filter(Boolean)),
+            h('div', {class: 'stipn-body'}, this.tab === '日志' ? this.logView() : (this.tab === '现状' ? this.summaryView() : PANEL_ITEMS.map(item => this.row(item)).filter(Boolean))),
             h('div', {class: 'stipn-foot'}, [h('button', {type: 'button', onClick: () => this.reset()}, '恢复默认'), h('button', {type: 'button', onClick: () => this.close()}, '关闭')]),
           ]),
         ]);

@@ -99,7 +99,7 @@
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
       appendCatchTrace();
-      showChip(job.summary + ` · 没写进去（${why}）`, {sticky: true});
+      extrasTrace.push(job.summary + ` · 没写进去（${why}）`, {sticky: true});
       return;
     }
     setTimeout(() => waitFloor(job, started), 400);
@@ -117,13 +117,13 @@
     if (!sounds.length && !bgm) {
       extrasTrace.push('没有可写的标签');
       appendCatchTrace();
-      showChip(`${rows.length} 台词 · 0 音效`);
+      extrasTrace.push(`${rows.length} 台词 · 0 音效`);
       return;
     }
     const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
     extrasTrace.push(`标签：${summary}`);
     appendCatchTrace();
-    showChip(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
+    extrasTrace.push(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
     waitFloor({rows, sounds, bgm, summary}, Date.now());
   }
 
@@ -137,7 +137,7 @@
       if (!plan.added) {
         extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
         appendCatchTrace();
-        showChip(job.summary + ' · 正文里已经有了');
+        extrasTrace.push(job.summary + ' · 正文里已经有了');
         return;
       }
       m.mes = plan.text;
@@ -146,6 +146,6 @@
       try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
-      showChip(job.summary + ` · 已写回 ${plan.added}`);
+      extrasTrace.push(job.summary + ` · 已写回 ${plan.added}`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }

@@ -1,0 +1,83 @@
+  /* ------------------------------------------------------------------ *
+   * ④-3 楼层工具：原生那颗「小手机工具」藏起来，魔法棒里放一个入口，
+   *      点开是我们自己画的菜单（样式照抄插件），每一项转发给插件原生按钮执行。
+   * ------------------------------------------------------------------ */
+  const DOCK_ID = 'stipn-dock-entry';
+  const DOCK_ITEMS = [
+    ['标注台词', '重新标注台词'],
+    ['台词小窗', '台词小窗'],
+    ['整楼播放', '整楼播放'],
+    ['整楼生成语音', '整楼生成语音'],
+    ['从这层看视觉小说', '从这层看视觉小说'],
+  ];
+  let dockMenu = null;
+
+  function closeDockMenu() { try { dockMenu?.remove(); } catch { /* 忽略 */ } dockMenu = null; }
+
+  /** 点我们自己菜单的某一项：等于依次点插件那两个按钮 */
+  function dockRun(target) {
+    const btn = doc.querySelector(`#chat .mes[mesid="${voiceTarget}"] [data-sttts-tools]`);
+    if (!btn) { pushLog('错误', '找不到这层的原生工具按钮（先点一下那层楼）'); return; }
+    closeDockMenu();
+    btn.click();
+    const step = (text, next) => setTimeout(() => {
+      try {
+        const menu = doc.querySelector('.sttts-context-menu');
+        const hit = menu && [...menu.querySelectorAll('button[role="menuitem"]')].find(b => b.textContent.trim() === text);
+        if (!hit) { pushLog('错误', '菜单里没找到：' + text); return; }
+        hit.click();
+        if (next) next();
+      } catch { /* 忽略 */ }
+    }, 90);
+    if (target === '重新标注台词' || target === '台词小窗') step('更多语音操作', () => step(target));
+    else step(target);
+  }
+
+  function openDockMenu(anchor) {
+    closeDockMenu();
+    const menu = doc.createElement('div');
+    menu.className = 'sttts-context-menu';
+    menu.setAttribute('role', 'menu');
+    for (const [label, target] of DOCK_ITEMS) {
+      const item = doc.createElement('button');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.textContent = voiceTarget >= 0 && target === '重新标注台词' ? `${label} · #${voiceTarget + 1}` : label;
+      item.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); dockRun(target); });
+      menu.append(item);
+    }
+    doc.body.append(menu);
+    try {
+      const r = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();
+      menu.style.left = Math.max(8, Math.min(r.left, top.innerWidth - box.width - 8)) + 'px';
+      menu.style.top = Math.max(8, Math.min(r.bottom + 6, top.innerHeight - box.height - 8)) + 'px';
+    } catch { /* 忽略 */ }
+    dockMenu = menu;
+    setTimeout(() => {
+      const off = e => { if (!menu.contains(e.target)) { closeDockMenu(); doc.removeEventListener('pointerdown', off, true); } };
+      doc.addEventListener('pointerdown', off, true);
+    }, 0);
+  }
+
+  function mountDock() {
+    try {
+      const css = doc.createElement('style');
+      css.id = 'stipn-dock-css';
+      css.textContent = '#chat [data-sttts-tools]{display:none!important}';
+      doc.head?.append(css);
+      cleanups.push(() => { try { css.remove(); } catch { /* 忽略 */ } });
+
+      let tries = 0;
+      const mount = () => {
+        if (doc.getElementById(DOCK_ID)) return;
+        const menu = doc.getElementById('extensionsMenu');
+        if (!menu) { if (tries++ < 60) setTimeout(mount, 500); return; }
+        const box = doc.createElement('div');
+        box.className = 'extension_container';
+        box.innerHTML = `<div id="${DOCK_ID}" class="list-group-item flex-container flexGap5 interactable" tabindex="0"><div class="fa-solid fa-sliders extensionsMenuExtensionButton"></div><span>楼层工具</span></div>`;
+        box.firstElementChild.addEventListener('click', e => { e.stopPropagation(); openDockMenu(box.firstElementChild); });
+        menu.append(box);
+      };
+      mount();
+    } catch { /* 忽略 */ }
+  }
