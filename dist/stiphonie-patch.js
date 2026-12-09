@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.13';
+  const VERSION = '1.21.14';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -297,11 +297,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try {
       if (doc.__stipnToolMenu) return;
       doc.__stipnToolMenu = true;
-      const style = doc.createElement('style');
-      style.id = 'stipn-menu-guard';
-      style.textContent = '.sttts-context-menu:not([data-stipn-ready]){visibility:hidden!important}';
-      doc.head?.append(style);
-      cleanups.push(() => { try { style.remove(); } catch { /* 忽略 */ } });
       const byName = (list, name) => list.find(b => (b.dataset.stipnName || b.textContent.trim()) === name);
       const merge = menu => {
         const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
@@ -323,7 +318,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             sub.textContent = '';
             for (const b of ordered) { b.textContent = toolLabel(b); sub.append(b); }
             sub.dataset.stipnMerged = '1';
-            sub.dataset.stipnReady = '1';
+            sub.style.visibility = '';
           } catch { /* 忽略 */ }
         }, 90);
       };
@@ -334,11 +329,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         if (!btns.some(b => b.textContent.trim() === '更多语音操作')) {
           // 已经是合并后的菜单（或者没有更多语音操作）：只补标签并放出来
           btns.forEach(b => { if (b.dataset.stipnName) b.textContent = toolLabel(b); });
-          menu.dataset.stipnReady = '1';
+          menu.style.visibility = '';
           return;
         }
         // 兜底：1.2 秒后无论如何放出来，别让菜单永远藏着
-        setTimeout(() => { for (const m of doc.querySelectorAll('.sttts-context-menu')) m.dataset.stipnReady = '1'; }, 1200);
+        setTimeout(() => { for (const m of doc.querySelectorAll('.sttts-context-menu')) m.style.visibility = ''; }, 400);
+        menu.style.visibility = 'hidden';
+        setTimeout(() => { try { for (const m of doc.querySelectorAll('.sttts-context-menu')) m.style.visibility = ''; } catch { /* 忽略 */ } }, 400);
         merge(menu);
       });
       mo.observe(doc.body, {childList: true, subtree: true});
