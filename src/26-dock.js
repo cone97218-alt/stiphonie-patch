@@ -39,6 +39,13 @@
 
   /** 点我们自己菜单的某一项：等于依次点插件那两个按钮 */
   function dockRun(target, floor) {
+    if (target === '重新标注台词') {
+      voiceTarget = floor;
+      voiceBusy = true;
+      extrasJobInfo = {floor, done: 0, total: 0};
+      pushLog('配音', '#' + floor + ' 开始标注台词');
+      setTimeout(() => { if (voiceBusy && extrasJobInfo && !extrasJobInfo.total) { voiceBusy = false; extrasJobInfo = null; } }, 120000);
+    }
     const btn = doc.querySelector(`#chat .mes[mesid="${floor}"] [data-sttts-tools]`);
     if (!btn) { pushLog('错误', '找不到这层的原生工具按钮（先点一下那层楼）'); return; }
     closeDockMenu();
@@ -75,7 +82,7 @@
       const job = extrasJobInfo;
       const running = voiceBusy && job && Number.isFinite(job.floor) && job.floor >= 0;
       let text = label;
-      if (running && target === '重新标注台词') text = label + '中 · #' + job.floor;
+      if (running && target === '重新标注台词') text = label + '中 · #' + job.floor + (job.total ? ' ' + job.done + '/' + job.total : '');
       else if (running && target === '整楼生成语音') text = label + ' · #' + job.floor + ' ' + job.done + '/' + job.total;
       item.textContent = text;
       item.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); dockRun(target, currentFloor()); });

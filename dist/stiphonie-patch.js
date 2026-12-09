@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.28';
+  const VERSION = '1.21.29';
   const CSS_ID = 'stipn-patch-css';
   /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
   const logBook = [];
@@ -356,6 +356,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   /** 点我们自己菜单的某一项：等于依次点插件那两个按钮 */
   function dockRun(target, floor) {
+    if (target === '重新标注台词') {
+      voiceTarget = floor;
+      voiceBusy = true;
+      extrasJobInfo = {floor, done: 0, total: 0};
+      pushLog('配音', '#' + floor + ' 开始标注台词');
+      setTimeout(() => { if (voiceBusy && extrasJobInfo && !extrasJobInfo.total) { voiceBusy = false; extrasJobInfo = null; } }, 120000);
+    }
     const btn = doc.querySelector(`#chat .mes[mesid="${floor}"] [data-sttts-tools]`);
     if (!btn) { pushLog('错误', '找不到这层的原生工具按钮（先点一下那层楼）'); return; }
     closeDockMenu();
@@ -392,7 +399,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const job = extrasJobInfo;
       const running = voiceBusy && job && Number.isFinite(job.floor) && job.floor >= 0;
       let text = label;
-      if (running && target === '重新标注台词') text = label + '中 · #' + job.floor;
+      if (running && target === '重新标注台词') text = label + '中 · #' + job.floor + (job.total ? ' ' + job.done + '/' + job.total : '');
       else if (running && target === '整楼生成语音') text = label + ' · #' + job.floor + ' ' + job.done + '/' + job.total;
       item.textContent = text;
       item.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); dockRun(target, currentFloor()); });
@@ -1637,6 +1644,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     else if (sounds.length && !sw.sounds) extrasTrace.push('⚠ 插件里音效关着：音效标签写了也不会显示');
     else if (bgm && !sw.bgm) extrasTrace.push('⚠ 插件里背景音乐关着：配乐标签写了也不会显示');
     if (!sounds.length && !bgm) {
+      voiceBusy = false; extrasJobInfo = null;
       extrasTrace.push('没有可写的标签');
       appendCatchTrace();
       extrasTrace.push(`${rows.length} 台词 · 0 音效`);

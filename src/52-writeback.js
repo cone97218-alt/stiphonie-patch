@@ -118,6 +118,7 @@
     else if (sounds.length && !sw.sounds) extrasTrace.push('⚠ 插件里音效关着：音效标签写了也不会显示');
     else if (bgm && !sw.bgm) extrasTrace.push('⚠ 插件里背景音乐关着：配乐标签写了也不会显示');
     if (!sounds.length && !bgm) {
+      voiceBusy = false; extrasJobInfo = null;
       extrasTrace.push('没有可写的标签');
       appendCatchTrace();
       extrasTrace.push(`${rows.length} 台词 · 0 音效`);
