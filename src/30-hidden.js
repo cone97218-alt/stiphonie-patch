@@ -274,9 +274,10 @@
       有语音的楼层: getVoicedFloors().length,
       隐藏层配音: OPTIONS.hiddenVoice?.enabled !== false,
       待恢复的隐藏: recGet(),
+      额外音效包: !EXTRA_ON() ? '关' : packProtoDone ? '已接管（' + EXTRA_SOUNDS.length + ' 行）' : '没接管（插件正在用旧的音效库）',
     };
     console.info(TAG + ' 自检', info);
-    if (top.toastr) top.toastr.info('v' + VERSION + ' · 楼层 ' + info.楼层数 + ' · 按钮 ' + info.插件工具按钮 + ' · 已搬 ' + info.已搬进更多, '小手机补丁', { timeOut: 8000 });
+    if (top.toastr) top.toastr.info('v' + VERSION + ' · 楼层 ' + info.楼层数 + ' · 按钮 ' + info.插件工具按钮 + ' · 已搬 ' + info.已搬进更多 + ' · 音效包 ' + info.额外音效包, '小手机补丁', { timeOut: 8000 });
     return info;
   }
 

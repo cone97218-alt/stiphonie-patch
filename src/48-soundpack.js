@@ -187,6 +187,64 @@
     }
     throw Error('补丁音效包取不到「' + item.n + '」（' + hosts.length + ' 条线路都不通）');
   }
+  /**
+   * 造出和插件 packRows() 一模一样形状的行（id / url / mime / size 都要对得上），
+   * 这样插件自己的 findSounds()、packSounds()、soundBlob() 直接就能用。
+   */
+  function extraPackRows(base) {
+    return EXTRA_SOUNDS.map(s => {
+      const type = s.t === 'a' ? 'ambience' : 'sfx';
+      const layer = type === 'ambience' ? 'bed' : '';
+      const file = s.i + '.mp3';
+      return {
+        name: s.n, type, layer, strength: '', source: 'pack', describe: '', seconds: 0,
+        id: 'pack:' + file + '#' + s.n + '#' + layer,
+        mime: 'audio/mpeg', size: s.b || 0, at: 0, credit: '',
+        url: base ? new URL(file, base).href : '',
+      };
+    });
+  }
+  /**
+   * 关键一步：插件是在它自己 enable() 的时候读 pack.json 的，通常比补丁脚本还早，
+   * 所以光截 fetch 会赶不上（表现就是「还是 445 行 / 141 个名字」）。
+   * 这里直接换掉 TTSBackend.prototype.packAll：不管读没读过、缓存没缓存，
+   * 插件每次“列音效 / 取音频”都从这儿过，我们的行永远都在。
+   */
+  let packProtoDone = false;
+  async function installPackRows() {
+    if (packProtoDone) return true;
+    if (!EXTRA_ON()) return false;
+    try {
+      const extBase = findExtensionBase();
+      if (!extBase) return false;
+      const mod = await import(extBase + 'core/backend.js');
+      const proto = mod?.TTSBackend?.prototype;
+      if (!proto || typeof proto.packAll !== 'function') return false;
+      if (proto.__stipnPack) { packProtoDone = true; return true; }
+      const orig = proto.packAll;
+      proto.packAll = function (...args) {
+        return orig.apply(this, args).then(rows => {
+          try {
+            const list = Array.isArray(rows) ? rows : [];
+            const have = new Set(list.map(r => r.id));
+            const add = extraPackRows(this?.soundPack || new URL('sounds/', extBase).href).filter(r => !have.has(r.id));
+            return add.length ? [...list, ...add] : list;
+          } catch { return rows; }
+        });
+      };
+      proto.__stipnPack = true;
+      packProtoDone = true;
+      log('额外音效包：已接管 packAll（' + EXTRA_SOUNDS.length + ' 行）');
+      // 每个版本只弹一次：让人当场知道这一步有没有成，不用去猜 445 还是 568
+      try {
+        if (top.localStorage.getItem('stipn.packToast') !== VERSION) {
+          top.localStorage.setItem('stipn.packToast', VERSION);
+          top.toastr?.info?.('额外音效包已并进音效库：' + new Set(EXTRA_SOUNDS.map(s => s.n)).size + ' 个名字，设置 → 音效 里能看到', '小手机·补丁', {timeOut: 8000});
+        }
+      } catch { /* 忽略 */ }
+      return true;
+    } catch (e) { warn('接管音效包', e); return false; }
+  }
   /** 额外的名字也要进 {{氛围音}} / {{音效}} 那两行，不然模型不知道能写它们 */
   const NAME_LIMIT = 300;
   function addExtraNames(out) {
