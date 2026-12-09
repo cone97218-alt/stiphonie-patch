@@ -87,7 +87,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.41';
+  const VERSION = '1.21.42';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -104,6 +104,8 @@
   const ctx = (() => { try { return top.SillyTavern?.getContext?.() || null; } catch { return null; } })();
   /** 每次都现取：酒馆切换聊天时会换掉 chat 数组，缓存的那个会过期 */
   const liveCtx = () => { try { return top.SillyTavern?.getContext?.() || null; } catch { return null; } };
+  /** 扩展自己的语音设置（音效库、配乐、预设都在里面） */
+  const ttsSettings = () => { try { return liveCtx()?.extensionSettings?.stTtsDialogue || null; } catch { return null; } };
   const log = (...a) => { if (OPTIONS.debug) console.info(TAG, ...a); };
 
   /**
