@@ -315,7 +315,10 @@
     });
   }
 
-  /** 拿不到插件模块时，自己按同样的规则整理（去重 + 按拼音排 + 最多 150 个） */
+  /** 名单最多留多少个名字（插件自己那份是 150；导入音效包后会更多，抬到 300） */
+  const NAME_LIMIT = 300;
+
+  /** 拿不到插件模块时，自己按同样的规则整理（去重 + 按拼音排 + 最多 NAME_LIMIT 个） */
   function shapeNames(rows) {
     const out = {sfx: [], ambience: []};
     for (const r of rows || []) {

@@ -87,7 +87,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.43';
+  const VERSION = '1.21.44';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1321,7 +1321,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     });
   }
 
-  /** 拿不到插件模块时，自己按同样的规则整理（去重 + 按拼音排 + 最多 150 个） */
+  /** 名单最多留多少个名字（插件自己那份是 150；导入音效包后会更多，抬到 300） */
+  const NAME_LIMIT = 300;
+
+  /** 拿不到插件模块时，自己按同样的规则整理（去重 + 按拼音排 + 最多 NAME_LIMIT 个） */
   function shapeNames(rows) {
     const out = {sfx: [], ambience: []};
     for (const r of rows || []) {
