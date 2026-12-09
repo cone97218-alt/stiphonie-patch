@@ -1,9 +1,10 @@
 {
-  "version": "1.21.42",
+  "version": "1.21.43",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.71+（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
+    "清掉 80-public.js 的最后一点残骸：pass() 里还在往已删除的 readyFloors 里写（在 try 里，所以只是每次处理都静默抛一次错）。build 自检也补了反向检查——installPublicApi / hasFloorVoice / readyFloors 这些删掉的名字只要再被调用，构建直接失败",
     "修 1.21.41 点「手机补丁」没反应（面板只出来一个空壳）：ttsSettings() 也随 80-public.js 一起删掉了，而面板、音效、配乐、写回五处都在用它。现已挪回 00-head.js（和 liveCtx 放一起），build 的必用函数自检里也加上了它、liveCtx、loadVue",
     "修 1.21.40 起不来：删 80-public.js 时把两个还在用的函数一起带走了——observe()（盯着 #chat 的变动，懒加载/重画后重新过楼层）和 findExtensionBase()（找扩展目录，读音效包用）。前者挪回 30-hidden.js，后者挪回 50-extras.js，现在补丁能正常启动（用 demo/patch-test.html 跑过，控制台无报错）",
     "删掉补丁自己的「目录插件接口」那一层（80-public.js 整块 + 面板开关 + 自检里的两行）：扩展 1.0.71 已经自带 getVoicedFloors({from,to})（apiVersion 5，隐藏楼层也包含），补丁再包一层就是两份实现，容易各说各话。现在补丁完全不碰 window.stIphonie",

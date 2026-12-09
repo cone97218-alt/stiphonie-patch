@@ -339,10 +339,6 @@
       try {
         placeTool(mes);
         if (mes.getAttribute('is_system') === 'true') drawHidden(mes);   // 隐藏楼层也要有波（同步假渲染）
-        const hasLines = !!mes.querySelector('.sttts-utterance');
-        const id = Number(mes.getAttribute('mesid'));
-        if (hasLines && Number.isFinite(id) &&
-            mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
       } catch (e) { log('处理出错', e); }
     }
   }

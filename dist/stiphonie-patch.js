@@ -87,7 +87,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.42';
+  const VERSION = '1.21.43';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -654,10 +654,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       try {
         placeTool(mes);
         if (mes.getAttribute('is_system') === 'true') drawHidden(mes);   // 隐藏楼层也要有波（同步假渲染）
-        const hasLines = !!mes.querySelector('.sttts-utterance');
-        const id = Number(mes.getAttribute('mesid'));
-        if (hasLines && Number.isFinite(id) &&
-            mes.querySelector('[data-sttts-state="ready"],[data-sttts-state="played"],[data-sttts-state="playing"],[data-sttts-state="paused"]')) readyFloors.add(id);
       } catch (e) { log('处理出错', e); }
     }
   }

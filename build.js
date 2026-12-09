@@ -39,6 +39,11 @@ const MUST_DEFINE = ['start', 'stop', 'pass', 'queue', 'observe', 'floorOfMutati
   'mountWand', 'openPanel', 'closePanel', 'loadVue', 'diagnose'];
 const missing = MUST_DEFINE.filter((name) => !new RegExp(`(?:function\\s+${name}\\s*\\(|(?:const|let)\\s+${name}\\s*=)`).test(code));
 if (missing.length) problems.push('这些函数被调用但已经没人定义：' + missing.join('、'));
+// 反过来：这些是从补丁里删掉的东西（公开接口层），谁再调一下就会在运行时炸
+const MUST_NOT_CALL = ['readyFloors', 'installPublicApi', 'restorePublicApi', 'wrapPublicApi',
+  'markVoiceDirty', 'getFloorVoiceState', 'hasFloorVoice', 'textHasVoice', 'plannedVoice'];
+const resurrected = MUST_NOT_CALL.filter((name) => new RegExp(`(?<![\\w$.])${name}\\s*\\(`).test(code));
+if (resurrected.length) problems.push('这些已经删掉的东西还被调用：' + resurrected.join('、'));
 const version = /const VERSION = '([^']+)'/.exec(code)?.[1] || '';
 if (!version) problems.push('版本号为空');
 else {
