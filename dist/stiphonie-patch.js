@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.27';
+  const VERSION = '1.21.28';
   const CSS_ID = 'stipn-patch-css';
   /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
   const logBook = [];
@@ -1523,6 +1523,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
  *    不猜、不等插件回调、不盯 DOM）。15 秒还找不到就放弃并说明原因。
  * ------------------------------------------------------------------ */
   let extrasTrace = [];
+  let extrasJobInfo = null;      // 当前这次配音：{floor, done, total}，菜单标签用
 
   /** 小胶囊上那个「日志」按钮：把这次的过程摊出来看 */
   function openExtrasLog() {
