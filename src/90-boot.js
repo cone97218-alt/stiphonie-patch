@@ -13,7 +13,6 @@
     if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     loadCoreRules();
     mountWand();
-    mountDock();
     let tries = 0;
     const boot = () => {
       if (!doc.head) { if (tries++ < 100) return setTimeout(boot, 100); return; }
@@ -52,7 +51,6 @@
     try { doc.getElementById(WAND_ID)?.remove(); } catch { /* 忽略 */ }
     try { for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra'); } catch { /* 忽略 */ }
     try { restorePublicApi(); } catch { /* 忽略 */ }
-    try { hideChip(); } catch { /* 忽略 */ }
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
   }

@@ -4,15 +4,6 @@
  *    不猜、不等插件回调、不盯 DOM）。15 秒还找不到就放弃并说明原因。
  * ------------------------------------------------------------------ */
   let extrasTrace = [];
-  let extrasJobInfo = null;      // 当前这次配音：{floor, done, total}，菜单标签用
-
-  /** 小胶囊上那个「日志」按钮：把这次的过程摊出来看 */
-  function openExtrasLog() {
-    try {
-      const text = ['【本次配音 · 写回过程】', ...(extrasTrace.length ? extrasTrace : ['（这次还什么都没发生）'])].join('\n');
-      showCatch(text, '', `配音日志 · v${VERSION}`);
-    } catch { /* 忽略 */ }
-  }
 
   /** 把这次写回的过程追加到页面底部的抓包框里（开着抓包时才有） */
   function appendCatchTrace() {
@@ -63,38 +54,35 @@
 
   /**
    * 这次配音落到哪层楼：
-   *   ① 点过按钮 → 就是你点的那一层（请求发出时记下的那层，正文变了才算写完）
-   *   ② 自动配音（没点按钮）→ 哪层楼的正文变了就是哪层
-   * 不再从下往上扫全表、也不数命中条数。
+   *   ① 点过这层的工具按钮 → 先看那一层（正文变了、还对得上台词才算写完）
+   *   ② 没点过、或者那层没变 → 哪层楼的正文变了就是哪层
+   * 认错楼层是以前最大的毛病（在别层随手点一下就当成“选了那层”），
+   * 所以①只是优先，真正确认还得靠“正文变了 + 台词对得上”。
    */
   const WAIT_MS = 15000;
   function waitFloor(job, started) {
     const chat = liveCtx()?.chat || [];
     const t = extrasTarget;
+    const all = Array.isArray(t?.all) ? t.all : [];
     let floor = -1, why = '不知道这次配音是哪一层';
     const looksVoiced = text => !job.rows.length || job.rows.some(r => rowIn(text, r));
-    if (t?.floor >= 0) {
-      const m = chat[t.floor];
-      if (!m || m.is_user || m.is_system) why = '那一层不是角色回复';
-      else {
-        const text = String(m.mes ?? '');
-        voiceBusy = false;
-        if (text === t.text) why = `第 ${t.floor + 1} 层的正文还没变（插件还没写进去）`;
-        else if (!looksVoiced(text)) why = `第 ${t.floor + 1} 层变了，但对不上这次配音的台词（可能被别的操作改了）`;
-        else floor = t.floor;
-      }
-    } else if (t?.all) {
+    const changed = i => {
+      const m = chat[i];
+      return !!m && !m.is_user && !m.is_system && String(m.mes ?? '') !== String(all[i] ?? '');
+    };
+    if (t?.floor >= 0 && changed(t.floor)) {
+      const text = String(chat[t.floor].mes ?? '');
+      if (looksVoiced(text)) floor = t.floor;
+      else why = `第 ${t.floor + 1} 层变了，但对不上这次配音的台词（可能被别的操作改了）`;
+    }
+    if (floor < 0 && all.length) {
       for (let i = chat.length - 1; i >= 0; i--) {
-        const m = chat[i];
-        if (!m || m.is_user || m.is_system) continue;
-        const text = String(m.mes ?? '');
-        if (text === String(t.all[i] ?? '')) continue;
-        if (looksVoiced(text)) { floor = i; break; }
+        if (!changed(i)) continue;
+        if (looksVoiced(String(chat[i].mes ?? ''))) { floor = i; break; }
       }
-      if (floor < 0) why = '没有哪层楼的正文变了';
+      if (floor < 0 && why === '不知道这次配音是哪一层') why = '没有哪层楼的正文变了';
     }
     if (floor >= 0) {
-      if (extrasJobInfo) extrasJobInfo.floor = floor;
       extrasTrace.push(`写到第 ${floor + 1} 楼`); appendCatchTrace();
       writeExtras(job, floor);
       return;
@@ -102,7 +90,7 @@
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
       appendCatchTrace();
-      extrasTrace.push(job.summary + ` · 没写进去（${why}）`, {sticky: true});
+      notice(job.summary + ` · 没写进去（${why}）`);
       return;
     }
     setTimeout(() => waitFloor(job, started), 400);
@@ -118,17 +106,14 @@
     else if (sounds.length && !sw.sounds) extrasTrace.push('⚠ 插件里音效关着：音效标签写了也不会显示');
     else if (bgm && !sw.bgm) extrasTrace.push('⚠ 插件里背景音乐关着：配乐标签写了也不会显示');
     if (!sounds.length && !bgm) {
-      voiceBusy = false; extrasJobInfo = null;
       extrasTrace.push('没有可写的标签');
       appendCatchTrace();
-      extrasTrace.push(`${rows.length} 台词 · 0 音效`);
+      notice(`${rows.length} 台词 · 0 音效`);
       return;
     }
     const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
     extrasTrace.push(`标签：${summary}`);
-    pushLog('配音', `${label} 台词 ${rows.length} · 音效 ${sounds.length}${bgm ? ' · 配乐 1' : ''}`);
     appendCatchTrace();
-    extrasTrace.push(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
     waitFloor({rows, sounds, bgm, summary}, Date.now());
   }
 
@@ -142,7 +127,7 @@
       if (!plan.added) {
         extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
         appendCatchTrace();
-        extrasTrace.push(job.summary + ' · 正文里已经有了');
+        notice(job.summary + ' · 正文里已经有了');
         return;
       }
       m.mes = plan.text;
@@ -151,7 +136,6 @@
       try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
-      voiceBusy = false;
-      extrasTrace.push(job.summary + ` · 已写回 ${plan.added}`);
+      notice(job.summary + ` · 已写回 ${plan.added}`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }

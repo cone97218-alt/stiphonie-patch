@@ -116,81 +116,52 @@
   }
 
   /**
-   * 这次配音是哪一层：你点的那颗「小手机工具」按钮就长在那层楼里，
-   * 点下去的时候记下它所在的 .mes[mesid] 就够了，不用去猜、也不用扫全表。
-   * 自动配音（没点按钮）时才退回到“哪层楼的正文变了”。
+   * 这次配音是哪一层：只有“点在这层楼的工具按钮 / 菜单上”才算点过，
+   * 别的地方点一下（看正文、翻楼、点别层）不再算数 —— 以前那样会认错楼层。
+   * 自动配音（没点按钮）、或者点过的那层正文没变，就退回到“哪层楼的正文变了”。
    */
   let voiceTarget = -1;
-  let voiceBusy = false;         // 一次配音在进行中（菜单和日志用它决定显示什么）
+  let voiceTargetAt = 0;         // 什么时候点的：隔太久就不再信它
+  let voiceChatId = '';          // 上次记楼层时的聊天：换了聊天要作废
   let extrasTarget = null;
+  /** 取聊天；换了聊天就把上次记的楼层作废（不然会往上一段聊天的楼层写） */
+  function chatNow() {
+    try {
+      const c = liveCtx();
+      const id = String(c?.chatId ?? '');
+      if (id !== voiceChatId) { voiceChatId = id; voiceTarget = -1; voiceTargetAt = 0; }
+      return c?.chat || [];
+    } catch { return []; }
+  }
   function installFloorWatch() {
     try {
       if (doc.__stipnFloorWatch) return;
       doc.__stipnFloorWatch = true;
-      doc.addEventListener('click', e => {
-        const mes = e.target?.closest?.('.mes[mesid]');
-        if (mes) voiceTarget = Number(mes.getAttribute('mesid'));
+      doc.addEventListener('pointerdown', e => {
+        const hit = e.target?.closest?.('[data-sttts-tools], .sttts-context-menu');
+        const mes = hit?.closest?.('.mes[mesid]');
+        if (!mes) return;                                   // 点正文、点别处：不记楼层
+        const id = Number(mes.getAttribute('mesid'));
+        if (Number.isFinite(id) && id >= 0) {
+          voiceTarget = id;
+          voiceTargetAt = Date.now();
+          // 连“这是哪个聊天”一起记下：请求时对不上才作废（否则换聊天会把刚点的那层清掉）
+          try { voiceChatId = String(liveCtx()?.chatId ?? ''); } catch { /* 忽略 */ }
+        }
       }, true);
       cleanups.push(() => { try { delete doc.__stipnFloorWatch; } catch { /* 忽略 */ } });
     } catch { /* 忽略 */ }
   }
-  /** 请求发出去的那一刻，把这层楼现在的正文记下来，回来时“变了”就说明插件写完了 */
+  /** 请求发出去的那一刻，把各层楼现在的正文拍下来；回来时哪里变了就是哪里写完了 */
   function noteVoiceTarget() {
     try {
-      const chat = liveCtx()?.chat || [];
-      const t = Number.isFinite(voiceTarget) && voiceTarget >= 0 && chat[voiceTarget] ? voiceTarget : -1;
-      extrasTarget = t >= 0
-        ? {floor: t, text: String(chat[t].mes ?? ''), all: null}
-        : {floor: -1, text: '', all: chat.map(m => String(m?.mes ?? ''))};
+      const chat = chatNow();
+      const isReply = i => !!chat[i] && !chat[i].is_user && !chat[i].is_system;
+      const fresh = Date.now() - voiceTargetAt < 120000;     // 两分钟内点的那一层才认
+      const t = fresh && Number.isFinite(voiceTarget) && isReply(voiceTarget) ? voiceTarget : -1;
+      extrasTarget = {floor: t, all: chat.map(m => String(m?.mes ?? ''))};
     } catch { extrasTarget = null; }
   }
-
-  /* ------------------------------------------------------------------ *
-   * 原生弹窗：全部压掉，内容记进日志本（面板 → 日志）
-   * ------------------------------------------------------------------ */
-  let toastOrig = null;
-  /** 原生弹窗：DOM 一出现就删（别人 bind 过 toastr 也拦得住） */
-  function watchNativeToasts() {
-    try {
-      if (doc.__stipnToastKill) return;
-      doc.__stipnToastKill = true;
-      const kill = node => {
-        try {
-          if (node.classList && node.classList.contains('toast')) { node.remove(); return; }
-          if (!node.querySelectorAll) return;
-          for (const el of node.querySelectorAll('.toast')) el.remove();
-        } catch { /* 忽略 */ }
-      };
-      const mo = new MutationObserver(records => {
-        for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) kill(n);
-      });
-      mo.observe(doc.body, {childList: true, subtree: true});
-      for (const el of doc.querySelectorAll('.toast')) el.remove();
-      cleanups.push(() => mo.disconnect());
-    } catch { /* 忽略 */ }
-  }
-
-  function muteToasts(on) {
-    try {
-      const t = top.toastr;
-      if (!t) return;
-      if (on) {
-        if (toastOrig) return;
-        toastOrig = {info: t.info, success: t.success, warning: t.warning, error: t.error};
-        const keep = (level) => function (msg, ...rest) {
-          pushLog(level, String(msg ?? '').replace(/<[^>]+>/g, ''));
-        };
-        t.info = keep('信息');
-        t.success = keep('完成');
-        t.warning = keep('警告');
-        t.error = keep('错误');
-      } else if (toastOrig) {
-        Object.assign(t, toastOrig);
-        toastOrig = null;
-      }
-    } catch { /* 忽略 */ }
-  }
-
 
   /** 请求体拆成一条条消息（解成正常文字，不显示转义） */
   function bodyParts(body) {
@@ -271,7 +242,7 @@
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) { voiceBusy = true; pushLog('配音', (voiceTarget >= 0 ? '#' + voiceTarget : '本次') + ' 开始标注台词'); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
+      if (voicing) noteVoiceTarget();   // 请求发出的这一刻拍下各层正文
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
@@ -299,7 +270,7 @@
       }
       let response;
       try { response = await original.call(this, input, sent); }
-      catch (e) { if (voicing) hideChip(); throw e; }
+      catch (e) { throw e; }
       try {
         if (voicing) {
           response.clone().text().then(text => {
@@ -320,7 +291,7 @@
               showCatch(report, focus);
             }
             maybeExtras(answer);
-          }).catch(e => { hideChip(); warn('读取配音返回', e, {toast: true}); });
+          }).catch(e => { warn('读取配音返回', e, {toast: true}); });
         }
       } catch { /* 忽略 */ }
       return response;

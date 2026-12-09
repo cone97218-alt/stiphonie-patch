@@ -89,16 +89,8 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.29';
+  const VERSION = '1.21.31';
   const CSS_ID = 'stipn-patch-css';
-  /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
-  const logBook = [];
-  function pushLog(kind, text) {
-    try {
-      logBook.push({t: Date.now(), kind: String(kind || '信息'), text: String(text || '').replace(/<[^>]+>/g, '')});
-      if (logBook.length > 400) logBook.splice(0, logBook.length - 400);
-    } catch { /* 忽略 */ }
-  }
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
   const top = (() => {
@@ -129,7 +121,13 @@
     const now = Date.now();
     if ((lastWarn.get(where) || 0) > now - 30000) return;
     lastWarn.set(where, now);
-    pushLog('出错', `${where}：${msg}`);
+    try { top.toastr?.warning?.(`${where}：${msg}`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ }
+  }
+
+  /** 补丁自己的结论提示（原来靠左上角小胶囊说话；胶囊删掉了，改成一个普通弹窗） */
+  function notice(text) {
+    try { top.toastr?.info?.(String(text), '小手机·补丁', {timeOut: 6000}); } catch { /* 忽略 */ }
+    try { extrasTrace.push(String(text)); appendCatchTrace(); } catch { /* 忽略 */ }
   }
 
   const num = x => +Number(x).toFixed(2);
