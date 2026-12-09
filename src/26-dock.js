@@ -20,6 +20,8 @@
     const btn = doc.querySelector(`#chat .mes[mesid="${voiceTarget}"] [data-sttts-tools]`);
     if (!btn) { pushLog('错误', '找不到这层的原生工具按钮（先点一下那层楼）'); return; }
     closeDockMenu();
+    try { doc.body.classList.add('stipn-forwarding'); } catch { /* 忽略 */ }
+    setTimeout(() => { try { doc.body.classList.remove('stipn-forwarding'); } catch { /* 忽略 */ } }, 500);
     btn.click();
     const step = (text, next) => setTimeout(() => {
       try {
@@ -115,7 +117,8 @@
     try {
       const css = doc.createElement('style');
       css.id = 'stipn-dock-css';
-      css.textContent = '#chat [data-sttts-tools]{display:none!important}';
+      css.textContent = '#chat [data-sttts-tools]{opacity:0!important;pointer-events:none!important}'
+        + 'body.stipn-forwarding .sttts-context-menu{visibility:hidden!important}';
       doc.head?.append(css);
       cleanups.push(() => { try { css.remove(); } catch { /* 忽略 */ } });
 
