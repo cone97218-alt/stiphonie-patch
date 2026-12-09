@@ -87,7 +87,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.40';
+  const VERSION = '1.21.41';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -613,6 +613,32 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { return null; }
   }
 
+  /** 盯着 #chat：懒加载、整段重画之后，只把真正变动的那几层重新过一遍 */
+  function observe() {
+    const chat = doc.querySelector('#chat');
+    if (!chat) return false;
+    const mo = new top.MutationObserver(records => {
+      let any = false;
+      for (const r of records) {
+        const host = floorOfMutation(r);
+        if (host) { markFloor(Number(host.getAttribute('mesid'))); any = true; continue; }
+        for (const n of r.addedNodes || []) {
+          if (n.nodeType !== 1) continue;
+          if (n.matches?.('.mes[mesid]')) { markFloor(Number(n.getAttribute('mesid'))); any = true; continue; }
+          const inside = n.querySelectorAll?.('.mes[mesid]');   // 一次插入多楼（懒加载/整段重画）
+          if (inside?.length) {
+            for (const mes of inside) markFloor(Number(mes.getAttribute('mesid')));
+            any = true;
+          }
+        }
+      }
+      if (any) queue();
+    });
+    mo.observe(chat, { childList: true, subtree: true });
+    cleanups.push(() => mo.disconnect());
+    return true;
+  }
+
   function pass(force = false) {
     const chat = doc.querySelector('#chat');
     if (!chat) return;
@@ -988,8 +1014,23 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    *         ② 读回模型答的标签，等插件把台词写进楼层后，把标签插到对应台词后面。
    *    只动“带 ⇒ 的配音请求”，读回用 response.clone()，不改插件自己的提示词。
    * ------------------------------------------------------------------ */
-  /* @pure-begin 纯函数集中区：只吃字符串和普通对象，不碰 DOM/定时器/网络。测试脚本会把这一段整段抠出来在 Node 里跑 */
-  const SND_TAG = /<(sfx|ambience)\b[^>]*>([^<>]{0,300}?)<\/\1\s*>/gi;
+
+  /** 扩展自己的目录（sounds/pack.json、ui/index.html 都从这儿取） */
+  function findExtensionBase() {
+    try {
+      const folders = [...(top.__stIphonieCopies || [])];
+      for (const link of doc.querySelectorAll('link[rel="stylesheet"], link')) {
+        const href = link.getAttribute('href') || '';
+        const m = /^(.+\/)([^/]+)\/style\.css(?:[?#].*)?$/i.exec(href);
+        if (!m) continue;
+        if (/iphonie/i.test(m[2]) || folders.includes(m[2])) return new URL(m[1] + m[2] + '/', top.location.href).href;
+      }
+      const frame = doc.querySelector('#sttts-panel iframe');
+      if (frame?.src) return new URL(frame.src).href.replace(/ui\/index\.html.*$/, '');
+    } catch { /* 忽略 */ }
+    return '';
+  }
+  /* @pure-begin 纯函数集中区：只吃字符串和普通对象，不碰 DOM/定时器/网络。测试脚本会把这一段整段抠出来在 Node 里跑 */  const SND_TAG = /<(sfx|ambience)\b[^>]*>([^<>]{0,300}?)<\/\1\s*>/gi;
   const BGM_TAG = /<bgm\b[^>]*>([^<>]{1,200}?)<\/bgm\s*>/gi;
 
   const normText = v => String(v ?? '').replace(/[“”「」『』"'\s]/g, '').replace(/[。！？!?…~～，,、.]+$/g, '');

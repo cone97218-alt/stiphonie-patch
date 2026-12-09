@@ -32,6 +32,13 @@ if (!code.includes('const VERSION = ')) problems.push('找不到 VERSION');
 if (!code.includes("top.__stiphoniePatch = {")) problems.push('找不到启动挂载 top.__stiphoniePatch');
 if (!/ST-iPhonie/.test(code)) problems.push('找不到 ST-iPhonie 字样（热更新的完整性检查要用）');
 if (!code.trimStart().startsWith('/*')) problems.push('第一个模块应以文件头注释开头');
+// 被调用但没人定义的函数（删模块时最容易踩：1.21.40 就这么起不来）
+// 只查这些跑起来就必用的入口，正则找定义，少写一条就报出来。
+const MUST_DEFINE = ['start', 'stop', 'pass', 'queue', 'observe', 'floorOfMutation', 'markFloor',
+  'findExtensionBase', 'installHiddenVoice', 'installFloorWatch', 'listenEvents', 'mountWand',
+  'hotUpdate', 'openPanel', 'closePanel', 'diagnose'];
+const missing = MUST_DEFINE.filter((name) => !new RegExp(`(?:function\\s+${name}\\s*\\(|(?:const|let)\\s+${name}\\s*=)`).test(code));
+if (missing.length) problems.push('这些函数被调用但已经没人定义：' + missing.join('、'));
 const version = /const VERSION = '([^']+)'/.exec(code)?.[1] || '';
 if (!version) problems.push('版本号为空');
 else {

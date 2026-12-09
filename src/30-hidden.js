@@ -300,6 +300,32 @@
     } catch { return null; }
   }
 
+  /** 盯着 #chat：懒加载、整段重画之后，只把真正变动的那几层重新过一遍 */
+  function observe() {
+    const chat = doc.querySelector('#chat');
+    if (!chat) return false;
+    const mo = new top.MutationObserver(records => {
+      let any = false;
+      for (const r of records) {
+        const host = floorOfMutation(r);
+        if (host) { markFloor(Number(host.getAttribute('mesid'))); any = true; continue; }
+        for (const n of r.addedNodes || []) {
+          if (n.nodeType !== 1) continue;
+          if (n.matches?.('.mes[mesid]')) { markFloor(Number(n.getAttribute('mesid'))); any = true; continue; }
+          const inside = n.querySelectorAll?.('.mes[mesid]');   // 一次插入多楼（懒加载/整段重画）
+          if (inside?.length) {
+            for (const mes of inside) markFloor(Number(mes.getAttribute('mesid')));
+            any = true;
+          }
+        }
+      }
+      if (any) queue();
+    });
+    mo.observe(chat, { childList: true, subtree: true });
+    cleanups.push(() => mo.disconnect());
+    return true;
+  }
+
   function pass(force = false) {
     const chat = doc.querySelector('#chat');
     if (!chat) return;

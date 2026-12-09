@@ -6,8 +6,23 @@
    *         ② 读回模型答的标签，等插件把台词写进楼层后，把标签插到对应台词后面。
    *    只动“带 ⇒ 的配音请求”，读回用 response.clone()，不改插件自己的提示词。
    * ------------------------------------------------------------------ */
-  /* @pure-begin 纯函数集中区：只吃字符串和普通对象，不碰 DOM/定时器/网络。测试脚本会把这一段整段抠出来在 Node 里跑 */
-  const SND_TAG = /<(sfx|ambience)\b[^>]*>([^<>]{0,300}?)<\/\1\s*>/gi;
+
+  /** 扩展自己的目录（sounds/pack.json、ui/index.html 都从这儿取） */
+  function findExtensionBase() {
+    try {
+      const folders = [...(top.__stIphonieCopies || [])];
+      for (const link of doc.querySelectorAll('link[rel="stylesheet"], link')) {
+        const href = link.getAttribute('href') || '';
+        const m = /^(.+\/)([^/]+)\/style\.css(?:[?#].*)?$/i.exec(href);
+        if (!m) continue;
+        if (/iphonie/i.test(m[2]) || folders.includes(m[2])) return new URL(m[1] + m[2] + '/', top.location.href).href;
+      }
+      const frame = doc.querySelector('#sttts-panel iframe');
+      if (frame?.src) return new URL(frame.src).href.replace(/ui\/index\.html.*$/, '');
+    } catch { /* 忽略 */ }
+    return '';
+  }
+  /* @pure-begin 纯函数集中区：只吃字符串和普通对象，不碰 DOM/定时器/网络。测试脚本会把这一段整段抠出来在 Node 里跑 */  const SND_TAG = /<(sfx|ambience)\b[^>]*>([^<>]{0,300}?)<\/\1\s*>/gi;
   const BGM_TAG = /<bgm\b[^>]*>([^<>]{1,200}?)<\/bgm\s*>/gi;
 
   const normText = v => String(v ?? '').replace(/[“”「」『』"'\s]/g, '').replace(/[。！？!?…~～，,、.]+$/g, '');
