@@ -1,5 +1,5 @@
 {
-  "version": "1.21.14",
+  "version": "1.21.15",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",

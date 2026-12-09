@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.14';
+  const VERSION = '1.21.15';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -297,46 +297,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try {
       if (doc.__stipnToolMenu) return;
       doc.__stipnToolMenu = true;
-      const byName = (list, name) => list.find(b => (b.dataset.stipnName || b.textContent.trim()) === name);
-      const merge = menu => {
-        const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
-        const more = byName(btns, '更多语音操作');
-        if (!more) return;
-        btns.forEach(b => { if (!b.dataset.stipnName) b.dataset.stipnName = b.textContent.trim(); });
-        more.click();                       // 展开子菜单（插件会把菜单内容换掉）
-        setTimeout(() => {
-          try {
-            const sub = doc.querySelector('.sttts-context-menu');
-            if (!sub) return;
-            const subs = [...sub.querySelectorAll('button[role="menuitem"]')];
-            if (!subs.length) return;
-            subs.forEach(b => { if (!b.dataset.stipnName) b.dataset.stipnName = b.textContent.trim(); });
-            const pool = [...subs, ...btns.filter(b => b !== more)];
-            const ordered = [];
-            for (const name of TOOL_ORDER) { const b = byName(pool, name); if (b && !ordered.includes(b)) ordered.push(b); }
-            for (const b of pool) if (!ordered.includes(b)) ordered.push(b);
-            sub.textContent = '';
-            for (const b of ordered) { b.textContent = toolLabel(b); sub.append(b); }
-            sub.dataset.stipnMerged = '1';
-            sub.style.visibility = '';
-          } catch { /* 忽略 */ }
-        }, 90);
+      const relabel = menu => {
+        for (const b of menu.querySelectorAll('button[role="menuitem"]')) {
+          if (!b.dataset.stipnName) b.dataset.stipnName = b.textContent.trim();
+          b.textContent = toolLabel(b);
+        }
       };
       const mo = new MutationObserver(() => {
         const menu = doc.querySelector('.sttts-context-menu');
-        if (!menu || menu.dataset.stipnMerged === '1') return;
-        const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
-        if (!btns.some(b => b.textContent.trim() === '更多语音操作')) {
-          // 已经是合并后的菜单（或者没有更多语音操作）：只补标签并放出来
-          btns.forEach(b => { if (b.dataset.stipnName) b.textContent = toolLabel(b); });
-          menu.style.visibility = '';
-          return;
-        }
-        // 兜底：1.2 秒后无论如何放出来，别让菜单永远藏着
-        setTimeout(() => { for (const m of doc.querySelectorAll('.sttts-context-menu')) m.style.visibility = ''; }, 400);
-        menu.style.visibility = 'hidden';
-        setTimeout(() => { try { for (const m of doc.querySelectorAll('.sttts-context-menu')) m.style.visibility = ''; } catch { /* 忽略 */ } }, 400);
-        merge(menu);
+        if (menu) relabel(menu);
       });
       mo.observe(doc.body, {childList: true, subtree: true});
       cleanups.push(() => mo.disconnect());
