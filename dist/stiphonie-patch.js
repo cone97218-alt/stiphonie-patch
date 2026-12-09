@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.7';
+  const VERSION = '1.21.8';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -794,8 +794,37 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { /* 忽略 */ }
   }
 
+  /**
+   * 这次配音是哪一层：你点的那颗「小手机工具」按钮就长在那层楼里，
+   * 点下去的时候记下它所在的 .mes[mesid] 就够了，不用去猜、也不用扫全表。
+   * 自动配音（没点按钮）时才退回到“哪层楼的正文变了”。
+   */
+  let voiceTarget = -1;
+  let extrasTarget = null;
+  function installFloorWatch() {
+    try {
+      if (doc.__stipnFloorWatch) return;
+      doc.__stipnFloorWatch = true;
+      doc.addEventListener('click', e => {
+        const mes = e.target?.closest?.('.mes[mesid]');
+        if (mes) voiceTarget = Number(mes.getAttribute('mesid'));
+      }, true);
+      cleanups.push(() => { try { delete doc.__stipnFloorWatch; } catch { /* 忽略 */ } });
+    } catch { /* 忽略 */ }
+  }
+  /** 请求发出去的那一刻，把这层楼现在的正文记下来，回来时“变了”就说明插件写完了 */
+  function noteVoiceTarget() {
+    try {
+      const chat = liveCtx()?.chat || [];
+      const t = Number.isFinite(voiceTarget) && voiceTarget >= 0 && chat[voiceTarget] ? voiceTarget : -1;
+      extrasTarget = t >= 0
+        ? {floor: t, text: String(chat[t].mes ?? ''), all: null}
+        : {floor: -1, text: '', all: chat.map(m => String(m?.mes ?? ''))};
+    } catch { extrasTarget = null; }
+  }
+
   /* ------------------------------------------------------------------ *
-   * 状态条：页面底部一个小胶囊，说“配音在跑 / 这次出了多少标签”
+   * 状态条：页面左上角一个小胶囊，说“配音在跑 / 这次出了多少标签”
    *    配音那一次请求会持续很久，它常驻；点 × 可以收起（不影响请求）。
    *    只在真的有事要说的时候出现，不再用 toastr 刷屏。
    * ------------------------------------------------------------------ */
@@ -946,7 +975,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) showChip('台词标注中…', {sticky: true});   // 先亮出来：取音效名单可能要等一下
+      if (voicing) { showChip('台词标注中…', {sticky: true}); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
@@ -1373,22 +1402,49 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     return false;
   }
 
-  /** 这次配音落到哪层楼：按命中台词条数挑，从新到旧 */
-  function bestFloor(job) {
+  /**
+   * 这次配音落到哪层楼：
+   *   ① 点过按钮 → 就是你点的那一层（请求发出时记下的那层，正文变了才算写完）
+   *   ② 自动配音（没点按钮）→ 哪层楼的正文变了就是哪层
+   * 不再从下往上扫全表、也不数命中条数。
+   */
+  const WAIT_MS = 15000;
+  function waitFloor(job, started) {
     const chat = liveCtx()?.chat || [];
-    const total = job.rows.length;
-    let best = {i: -1, hit: 0, missed: []};
-    for (let i = chat.length - 1; i >= 0; i--) {
-      const m = chat[i];
-      if (!m || m.is_user || m.is_system) continue;
-      const text = String(m.mes ?? '');
-      if (!total) { if (text.trim()) return {i, hit: 0, missed: []}; continue; }
-      const missed = job.rows.filter(r => !rowIn(text, r));
-      const hit = total - missed.length;
-      if (hit > best.hit) best = {i, hit, missed};
-      if (hit === total) break;                 // 全中，不用再看
+    const t = extrasTarget;
+    let floor = -1, why = '不知道这次配音是哪一层';
+    const looksVoiced = text => !job.rows.length || job.rows.some(r => rowIn(text, r));
+    if (t?.floor >= 0) {
+      const m = chat[t.floor];
+      if (!m || m.is_user || m.is_system) why = '那一层不是角色回复';
+      else {
+        const text = String(m.mes ?? '');
+        if (text === t.text) why = `第 ${t.floor + 1} 层的正文还没变（插件还没写进去）`;
+        else if (!looksVoiced(text)) why = `第 ${t.floor + 1} 层变了，但对不上这次配音的台词（可能被别的操作改了）`;
+        else floor = t.floor;
+      }
+    } else if (t?.all) {
+      for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_user || m.is_system) continue;
+        const text = String(m.mes ?? '');
+        if (text === String(t.all[i] ?? '')) continue;
+        if (looksVoiced(text)) { floor = i; break; }
+      }
+      if (floor < 0) why = '没有哪层楼的正文变了';
     }
-    return best;
+    if (floor >= 0) {
+      extrasTrace.push(`写到第 ${floor + 1} 楼`); appendCatchTrace();
+      writeExtras(job, floor);
+      return;
+    }
+    if (Date.now() - started >= WAIT_MS) {
+      extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
+      appendCatchTrace();
+      showChip(job.summary + ` · 没写进去（${why}）`, {sticky: true});
+      return;
+    }
+    setTimeout(() => waitFloor(job, started), 400);
   }
 
   function maybeExtras(answer) {
@@ -1411,38 +1467,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     appendCatchTrace();
     showChip(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
     waitFloor({rows, sounds, bgm, summary}, Date.now());
-  }
-
-  /**
-   * 插件写完正文就落盘了，等它（最多 15 秒）。
-   * 判定不再要求“每条台词都出现”——16 条里只要有一条措辞对不上就整次判负太苛刻：
-   * 命中过半就认，全中立刻用。
-   */
-  const WAIT_MS = 15000;
-  function waitFloor(job, started) {
-    const best = bestFloor(job);
-    const total = job.rows.length;
-    const need = total ? Math.max(1, Math.ceil(total * 0.5)) : 1;
-    const waited = Date.now() - started;
-    if (best.i >= 0 && (best.hit >= total || (best.hit >= need && waited > 3000))) {
-      if (best.missed.length) {
-        extrasTrace.push(`第 ${best.i + 1} 楼命中 ${best.hit}/${total} 条台词；没对上的：`
-          + best.missed.slice(0, 3).map(r => (r.said || '').slice(0, 18)).join('｜'));
-      } else {
-        extrasTrace.push(`第 ${best.i + 1} 楼：${total ? total + ' 条台词全对上' : '正文里已出现这次配音'}`);
-      }
-      writeExtras(job, best.i);
-      return;
-    }
-    if (waited >= WAIT_MS) {
-      extrasTrace.push(total
-        ? `等了 ${WAIT_MS / 1000} 秒，正文里最多只对上 ${best.hit}/${total} 条台词，这次不写`
-        : `等了 ${WAIT_MS / 1000} 秒，正文里一直没出现这次配音的台词，这次不写`);
-      appendCatchTrace();
-      showChip(job.summary + ' · 没找到落盘的台词', {sticky: true});
-      return;
-    }
-    setTimeout(() => waitFloor(job, started), 400);
   }
 
   function writeExtras(job, floor) {
@@ -2483,6 +2507,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     watchMenus();
     installHiddenVoice();
     installFetchHook();
+    installFloorWatch();
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded > 0) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);

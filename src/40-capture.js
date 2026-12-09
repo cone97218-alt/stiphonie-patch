@@ -115,8 +115,37 @@
     } catch { /* 忽略 */ }
   }
 
+  /**
+   * 这次配音是哪一层：你点的那颗「小手机工具」按钮就长在那层楼里，
+   * 点下去的时候记下它所在的 .mes[mesid] 就够了，不用去猜、也不用扫全表。
+   * 自动配音（没点按钮）时才退回到“哪层楼的正文变了”。
+   */
+  let voiceTarget = -1;
+  let extrasTarget = null;
+  function installFloorWatch() {
+    try {
+      if (doc.__stipnFloorWatch) return;
+      doc.__stipnFloorWatch = true;
+      doc.addEventListener('click', e => {
+        const mes = e.target?.closest?.('.mes[mesid]');
+        if (mes) voiceTarget = Number(mes.getAttribute('mesid'));
+      }, true);
+      cleanups.push(() => { try { delete doc.__stipnFloorWatch; } catch { /* 忽略 */ } });
+    } catch { /* 忽略 */ }
+  }
+  /** 请求发出去的那一刻，把这层楼现在的正文记下来，回来时“变了”就说明插件写完了 */
+  function noteVoiceTarget() {
+    try {
+      const chat = liveCtx()?.chat || [];
+      const t = Number.isFinite(voiceTarget) && voiceTarget >= 0 && chat[voiceTarget] ? voiceTarget : -1;
+      extrasTarget = t >= 0
+        ? {floor: t, text: String(chat[t].mes ?? ''), all: null}
+        : {floor: -1, text: '', all: chat.map(m => String(m?.mes ?? ''))};
+    } catch { extrasTarget = null; }
+  }
+
   /* ------------------------------------------------------------------ *
-   * 状态条：页面底部一个小胶囊，说“配音在跑 / 这次出了多少标签”
+   * 状态条：页面左上角一个小胶囊，说“配音在跑 / 这次出了多少标签”
    *    配音那一次请求会持续很久，它常驻；点 × 可以收起（不影响请求）。
    *    只在真的有事要说的时候出现，不再用 toastr 刷屏。
    * ------------------------------------------------------------------ */
@@ -267,7 +296,7 @@
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) showChip('台词标注中…', {sticky: true});   // 先亮出来：取音效名单可能要等一下
+      if (voicing) { showChip('台词标注中…', {sticky: true}); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';

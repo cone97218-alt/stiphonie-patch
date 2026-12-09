@@ -60,22 +60,49 @@
     return false;
   }
 
-  /** 这次配音落到哪层楼：按命中台词条数挑，从新到旧 */
-  function bestFloor(job) {
+  /**
+   * 这次配音落到哪层楼：
+   *   ① 点过按钮 → 就是你点的那一层（请求发出时记下的那层，正文变了才算写完）
+   *   ② 自动配音（没点按钮）→ 哪层楼的正文变了就是哪层
+   * 不再从下往上扫全表、也不数命中条数。
+   */
+  const WAIT_MS = 15000;
+  function waitFloor(job, started) {
     const chat = liveCtx()?.chat || [];
-    const total = job.rows.length;
-    let best = {i: -1, hit: 0, missed: []};
-    for (let i = chat.length - 1; i >= 0; i--) {
-      const m = chat[i];
-      if (!m || m.is_user || m.is_system) continue;
-      const text = String(m.mes ?? '');
-      if (!total) { if (text.trim()) return {i, hit: 0, missed: []}; continue; }
-      const missed = job.rows.filter(r => !rowIn(text, r));
-      const hit = total - missed.length;
-      if (hit > best.hit) best = {i, hit, missed};
-      if (hit === total) break;                 // 全中，不用再看
+    const t = extrasTarget;
+    let floor = -1, why = '不知道这次配音是哪一层';
+    const looksVoiced = text => !job.rows.length || job.rows.some(r => rowIn(text, r));
+    if (t?.floor >= 0) {
+      const m = chat[t.floor];
+      if (!m || m.is_user || m.is_system) why = '那一层不是角色回复';
+      else {
+        const text = String(m.mes ?? '');
+        if (text === t.text) why = `第 ${t.floor + 1} 层的正文还没变（插件还没写进去）`;
+        else if (!looksVoiced(text)) why = `第 ${t.floor + 1} 层变了，但对不上这次配音的台词（可能被别的操作改了）`;
+        else floor = t.floor;
+      }
+    } else if (t?.all) {
+      for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_user || m.is_system) continue;
+        const text = String(m.mes ?? '');
+        if (text === String(t.all[i] ?? '')) continue;
+        if (looksVoiced(text)) { floor = i; break; }
+      }
+      if (floor < 0) why = '没有哪层楼的正文变了';
     }
-    return best;
+    if (floor >= 0) {
+      extrasTrace.push(`写到第 ${floor + 1} 楼`); appendCatchTrace();
+      writeExtras(job, floor);
+      return;
+    }
+    if (Date.now() - started >= WAIT_MS) {
+      extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
+      appendCatchTrace();
+      showChip(job.summary + ` · 没写进去（${why}）`, {sticky: true});
+      return;
+    }
+    setTimeout(() => waitFloor(job, started), 400);
   }
 
   function maybeExtras(answer) {
@@ -98,38 +125,6 @@
     appendCatchTrace();
     showChip(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
     waitFloor({rows, sounds, bgm, summary}, Date.now());
-  }
-
-  /**
-   * 插件写完正文就落盘了，等它（最多 15 秒）。
-   * 判定不再要求“每条台词都出现”——16 条里只要有一条措辞对不上就整次判负太苛刻：
-   * 命中过半就认，全中立刻用。
-   */
-  const WAIT_MS = 15000;
-  function waitFloor(job, started) {
-    const best = bestFloor(job);
-    const total = job.rows.length;
-    const need = total ? Math.max(1, Math.ceil(total * 0.5)) : 1;
-    const waited = Date.now() - started;
-    if (best.i >= 0 && (best.hit >= total || (best.hit >= need && waited > 3000))) {
-      if (best.missed.length) {
-        extrasTrace.push(`第 ${best.i + 1} 楼命中 ${best.hit}/${total} 条台词；没对上的：`
-          + best.missed.slice(0, 3).map(r => (r.said || '').slice(0, 18)).join('｜'));
-      } else {
-        extrasTrace.push(`第 ${best.i + 1} 楼：${total ? total + ' 条台词全对上' : '正文里已出现这次配音'}`);
-      }
-      writeExtras(job, best.i);
-      return;
-    }
-    if (waited >= WAIT_MS) {
-      extrasTrace.push(total
-        ? `等了 ${WAIT_MS / 1000} 秒，正文里最多只对上 ${best.hit}/${total} 条台词，这次不写`
-        : `等了 ${WAIT_MS / 1000} 秒，正文里一直没出现这次配音的台词，这次不写`);
-      appendCatchTrace();
-      showChip(job.summary + ' · 没找到落盘的台词', {sticky: true});
-      return;
-    }
-    setTimeout(() => waitFloor(job, started), 400);
   }
 
   function writeExtras(job, floor) {
