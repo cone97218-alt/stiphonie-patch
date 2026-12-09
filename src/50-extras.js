@@ -128,6 +128,7 @@
     '· 名字从下面的列表里选：',
     '  氛围音：{{氛围音}}',
     '  音效：{{音效}}',
+    '· 名字的意思（拿不准用哪个就先看这里）：{{说明}}',
   ].join('\n');
   const BGM_RULE_TEXT = [
     '在正文最开头单独一行写 <bgm>歌名 - 歌手</bgm>，歌名和歌手写原文（方便搜到）。场景和情绪没变时不写，继续放上一首。',
@@ -135,12 +136,28 @@
   /** 面板「音效规则」编辑框里显示/恢复的那一份（占位符保留原样） */
   const defaultSoundRule = () => SOUND_RULE_TEXT;
 
-  /** 把 {{氛围音}} / {{音效}} 换成音效库里真实的名字（一个名字都没有时，连标题行一起删掉） */
+  /** 音效包 / 音效库里写的说明，压成一行「名字=说明；…」（太长就截断，别把上下文吃光） */
+  const NOTES_MAX = 520;
+  function notesText(names) {
+    const notes = names?.notes || {};
+    const parts = [];
+    let len = 0;
+    for (const [name, text] of Object.entries(notes)) {
+      const one = name + '＝' + String(text).replace(/\s+/g, ' ').slice(0, 60);
+      if (len + one.length > NOTES_MAX) break;
+      parts.push(one);
+      len += one.length + 1;
+    }
+    return parts.join('；');
+  }
+
+  /** 把 {{氛围音}} / {{音效}} / {{说明}} 换成音效库里真实的名字（一个名字都没有时，连标题行一起删掉） */
   function fillSoundRule(names) {
     const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
     return SOUND_RULE_TEXT.split('\n').map(line => {
       if (line.includes('{{氛围音}}')) return amb ? line.replace('{{氛围音}}', amb) : '';
       if (line.includes('{{音效}}')) return sfx ? line.replace('{{音效}}', sfx) : '';
+      if (line.includes('{{说明}}')) { const notes = notesText(names); return notes ? line.replace('{{说明}}', notes) : ''; }
       if (line.includes('{{名单}}')) {
         const all = [...(names?.ambience || []), ...(names?.sfx || [])].join('、');
         if (!all) return '';
@@ -152,7 +169,7 @@
   }
   const fillRule = (custom, fallback) => String(custom ?? '').trim() || fallback;
 
-  /** 面板里改过就用面板那份（同样支持 {{氛围音}} / {{音效}} / {{名单}}），没改过用补丁内置的 */
+  /** 面板里改过就用面板那份（同样支持 {{氛围音}} / {{音效}} / {{名单}} / {{说明}}），没改过用补丁内置的 */
   function patchSoundRule(names) {
     const custom = String(OPTIONS.voiceExtras?.soundRule || '').trim();
     if (!custom) return fillSoundRule(names);
@@ -161,6 +178,7 @@
       .replaceAll('{{氛围音}}', amb)
       .replaceAll('{{音效}}', sfx)
       .replaceAll('{{名单}}', [...(names?.ambience || []), ...(names?.sfx || [])].join('、'))
+      .replaceAll('{{说明}}', notesText(names))
       .trim();
   }
 
@@ -182,7 +200,7 @@
     try {
       const cached = JSON.parse(top.localStorage.getItem('stipn.soundNames5') || 'null');
       if (cached && cached.c === count && (cached.sfx?.length || cached.ambience?.length)) {
-        packNames = {sfx: cached.sfx, ambience: cached.ambience};
+        packNames = {sfx: cached.sfx, ambience: cached.ambience, notes: cached.n || {}};
         return packNames;
       }
     } catch { /* 无痕模式 */ }
@@ -196,12 +214,22 @@
     } catch { /* 没有自带包就只用自己的 */ }
     try { rows.push(...await libraryRows()); } catch { /* 忽略 */ }
     const out = soundMod?.soundNames?.(rows) || shapeNames(rows);
-    addExtraNames(out);                      // ⑩ 额外音效包的名字（插件那份名单里没有）
+    out.notes = notesOf(rows);               // 音效包里写的说明（导入的那批有）
     if (out?.sfx?.length || out?.ambience?.length) {
       packNames = out;
-      try { top.localStorage.setItem('stipn.soundNames5', JSON.stringify({c: count, sfx: out.sfx, ambience: out.ambience})); } catch { /* 忽略 */ }
+      try { top.localStorage.setItem('stipn.soundNames5', JSON.stringify({c: count, sfx: out.sfx, ambience: out.ambience, n: out.notes})); } catch { /* 忽略 */ }
     }
     return out;
+  }
+
+  /** 名字 → 说明（同上，去重后按名字排，最多 60 条） */
+  function notesOf(rows) {
+    const out = {};
+    for (const r of rows || []) {
+      const name = String(r?.name || '').trim(), text = String(r?.describe || '').replace(/\s+/g, ' ').trim();
+      if (name && text && !out[name]) out[name] = text.slice(0, 60);
+    }
+    return Object.fromEntries(Object.entries(out).sort((a, b) => a[0].localeCompare(b[0], 'zh')).slice(0, 60));
   }
 
   /** 音效库里现在有几个声音（只 count，不读音频） */
@@ -259,7 +287,11 @@
             const all = db.transaction('docs', 'readonly').objectStore('docs').getAll();
             all.onsuccess = () => done((all.result || [])
               .filter(r => !r?.kind || r.kind === 'sound')
-              .map(r => ({name: r?.name ?? r?.data?.name, type: r?.type ?? r?.data?.type})));
+              .map(r => ({
+                name: r?.name ?? r?.data?.name,
+                type: r?.type ?? r?.data?.type,
+                describe: String(r?.describe ?? r?.data?.describe ?? ''),
+              })));
             all.onerror = () => done([]);
           } catch { done([]); }
         };
