@@ -153,25 +153,27 @@
   function chipBox() {
     let el = doc.getElementById('stipn-chip');
     if (el) return el;
+    // 酒馆主题会给 button / div 加 min-height、大内边距（移动端 44px 触控区），
+    // 所以这里全部用 !important 钉死成一条，不受主题影响。
     el = doc.createElement('div');
     el.id = 'stipn-chip';
-    el.style.cssText = 'position:fixed;left:8px;top:calc(env(safe-area-inset-top,0px) + 56px);z-index:2147482900;display:none;align-items:center;gap:6px;max-width:calc(100vw - 16px);padding:3px 6px 3px 8px;border-radius:8px;background:rgba(18,18,26,.92);color:#e8e8ef;border:1px solid #4a4a5e;box-shadow:0 4px 12px rgba(0,0,0,.3);font:11.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);height:auto;white-space:nowrap';
+    el.style.cssText = 'position:fixed!important;left:8px!important;top:calc(env(safe-area-inset-top,0px) + 56px)!important;z-index:2147482900!important;display:none;box-sizing:border-box!important;align-items:center!important;gap:6px!important;max-width:calc(100vw - 16px)!important;width:auto!important;height:22px!important;min-height:0!important;max-height:22px!important;padding:0 6px!important;margin:0!important;border-radius:8px!important;background:rgba(18,18,26,.92)!important;color:#e8e8ef!important;border:1px solid #4a4a5e!important;box-shadow:0 4px 12px rgba(0,0,0,.3)!important;font:11.5px/22px system-ui,-apple-system,"PingFang SC",sans-serif!important;white-space:nowrap!important;overflow:hidden!important';
     const text = doc.createElement('span');
     text.setAttribute('data-text', '');
-    text.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 110px)';
+    text.style.cssText = 'display:inline-block!important;height:22px!important;line-height:22px!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;max-width:calc(100vw - 120px)!important;padding:0!important;margin:0!important;font:11.5px/22px system-ui,-apple-system,"PingFang SC",sans-serif!important;color:#e8e8ef!important';
     const log = doc.createElement('button');
     log.type = 'button';
     log.setAttribute('data-log', '');
     log.textContent = '日志';
     log.title = '看这次配音的详细过程';
-    log.style.cssText = 'flex:0 0 auto;border:1px solid #5a5a72;background:#22222e;color:#e8e8ef;font:10.5px/1 system-ui;padding:2px 5px;border-radius:6px;cursor:pointer';
+    log.style.cssText = 'all:unset!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;height:16px!important;min-height:0!important;padding:0 5px!important;border:1px solid #5a5a72!important;border-radius:5px!important;background:#22222e!important;color:#e8e8ef!important;font:10px/1 system-ui!important;cursor:pointer!important';
     log.addEventListener('click', () => { try { openExtrasLog(); } catch { /* 忽略 */ } });
     const close = doc.createElement('button');
     close.type = 'button';
     close.textContent = '×';
     close.setAttribute('data-close', '');
     close.title = '收起（不影响这次请求）';
-    close.style.cssText = 'flex:0 0 auto;border:0;background:none;color:#a9a9bd;font:14px/1 system-ui;padding:0 1px;cursor:pointer';
+    close.style.cssText = 'all:unset!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;width:16px!important;height:16px!important;min-height:0!important;padding:0!important;border:0!important;background:none!important;color:#a9a9bd!important;font:14px/1 system-ui!important;cursor:pointer!important';
     close.addEventListener('click', () => hideChip());
     el.append(text, log, close);
     doc.body.append(el);
