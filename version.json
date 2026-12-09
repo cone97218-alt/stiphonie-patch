@@ -1,9 +1,11 @@
 {
-  "version": "1.21.39",
+  "version": "1.21.40",
   "date": "2026-12-09",
-  "requires": "ST-iPhonie 1.0.x（SillyTavern 1.13.2+）",
+  "requires": "ST-iPhonie 1.0.71+（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
+    "删掉补丁自己的「目录插件接口」那一层（80-public.js 整块 + 面板开关 + 自检里的两行）：扩展 1.0.71 已经自带 getVoicedFloors({from,to})（apiVersion 5，隐藏楼层也包含），补丁再包一层就是两份实现，容易各说各话。现在补丁完全不碰 window.stIphonie",
+    "补丁要求随之改成 ST-iPhonie 1.0.71+；更老的版本没有这个接口，补丁也不再代劳",
     "音效包里的说明（describe）现在会进提示词：音效规则多了「名字的意思：{{说明}}」一行，填成「插入厚实＝插入时厚实紧密的声音（NSFW）；…」，最多 520 字，太长就截断；没有说明时整行不出现",
     "说明从音效库的 describe 读（导入的音效包里写的），名字→说明的映射跟着名单一起缓存，音效库数量一变就重算",
     "删掉 1.21.33～1.21.38 里那条没跑通的「把声音并进插件自带包、音频走 CDN」的路：src/48-soundpack.js、仓库 sfx/（97MB）、面板「合并额外音效包」开关、fetch 里截 pack.json、接管 packAll、自检里那一行，全部清掉",

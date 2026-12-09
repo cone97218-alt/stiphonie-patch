@@ -10,7 +10,6 @@
     seedLive();
     if (seeded > 0) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
     setTimeout(() => { if (seedMusicSource(false) !== 0) seedLive(); }, 4000);   // 插件设置可能还没加载好，再试一次
-    if (OPTIONS.publicApi !== false) { installPublicApi(); loadProtocol(); }
     loadCoreRules();
     mountWand();
     let tries = 0;
@@ -50,26 +49,14 @@
     try { doc.getElementById(WAND_ID)?.closest('.extension_container')?.remove(); } catch { /* 忽略 */ }
     try { doc.getElementById(WAND_ID)?.remove(); } catch { /* 忽略 */ }
     try { for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra'); } catch { /* 忽略 */ }
-    try { restorePublicApi(); } catch { /* 忽略 */ }
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
-  }
-
-  /** 把 window.stIphonie 还原成扩展原来的对象，别留一个空壳兼容层 */
-  function restorePublicApi() {
-    try {
-      const desc = Object.getOwnPropertyDescriptor(top, 'stIphonie');
-      if (desc?.get) {
-        if (rawApi) Object.defineProperty(top, 'stIphonie', { value: rawApi, writable: true, configurable: true, enumerable: true });
-        else delete top.stIphonie;
-      }
-    } catch { /* 忽略 */ }
   }
 
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, hasFloorVoice, getVoicedFloors, getFloorVoiceState, addGdSource, openPanel, resetPanel, hotUpdate, protoReady: () => !!proto, soundNames, findExtensionBase, soundModules: () => ({soundMod: !!soundMod, musicMod: !!musicMod}) };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, addGdSource, openPanel, resetPanel, hotUpdate, soundNames, findExtensionBase, soundModules: () => ({soundMod: !!soundMod, musicMod: !!musicMod}) };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

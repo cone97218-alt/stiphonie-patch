@@ -82,14 +82,12 @@
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
     // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着就一个字都不显示）
     captureVoice: false,
-    // 给目录/楼层管理类插件用的只读接口（window.stIphonie 升到 apiVersion 5）
-    publicApi: true,
     debug: false,
   };
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.39';
+  const VERSION = '1.21.40';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层

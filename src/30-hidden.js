@@ -270,8 +270,6 @@
       更多容器: doc.querySelectorAll('.extraMesButtons').length,
       菜单屏蔽: OPTIONS.tools.enabled && OPTIONS.tools.hideDrawInMenu,
       打开的菜单: doc.querySelectorAll('.sttts-context-menu').length,
-      语音索引: proto ? '扩展自己的 protocol.js' : '内置简化判断',
-      有语音的楼层: getVoicedFloors().length,
       隐藏层配音: OPTIONS.hiddenVoice?.enabled !== false,
       待恢复的隐藏: recGet(),
     };
@@ -305,7 +303,6 @@
   function pass(force = false) {
     const chat = doc.querySelector('#chat');
     if (!chat) return;
-    if (OPTIONS.publicApi !== false) installPublicApi();      // 扩展重新启用后会把它换回普通对象，这里补回来
     const full = force || needsFull;
     needsFull = false;
     const list = full
@@ -349,10 +346,9 @@
       try { es.on(type, fn); cleanups.push(() => es.removeListener(type, fn)); } catch { /* 忽略 */ }
     };
     for (const name of ['MESSAGE_RECEIVED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_UPDATED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'CHAT_CHANGED', 'MORE_MESSAGES_LOADED']) on(name, queue);
-    // 楼层语音索引的失效时机（只置脏，下次查询时重建）+ DOM 那遍要不要全量
+    // DOM 那遍要不要全量
     for (const name of ['MESSAGE_RECEIVED', 'MESSAGE_EDITED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'CHAT_CHANGED']) {
       on(name, id => {
-        if (OPTIONS.publicApi !== false) markVoiceDirty(id);
         if (name === 'CHAT_CHANGED' || name === 'MESSAGE_DELETED') needsFull = true;
         else markFloor(Number(id));
         queue();
