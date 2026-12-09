@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.24';
+  const VERSION = '1.21.25';
   const CSS_ID = 'stipn-patch-css';
   /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
   const logBook = [];
@@ -335,7 +335,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const c = liveCtx(), chat = c?.chat || [];
       const id = c?.chatId || '';
       if (id !== floorChatId) { floorChatId = id; voiceTarget = -1; }        // 换聊天：作废
-      if (voiceTarget >= 0 && voiceTarget < chat.length) return voiceTarget;  // 点过的还在就用它
+      // 一律用“现在所在的那一层”（屏幕中间），不再用以前点过的旧号
       const els = [...doc.querySelectorAll('#chat .mes[mesid]')];
       if (els.length) {                                                      // 没点过：取屏幕中间那层
         const cy = top.innerHeight / 2;
@@ -1608,6 +1608,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (floor < 0) why = '没有哪层楼的正文变了';
     }
     if (floor >= 0) {
+      if (extrasJobInfo) extrasJobInfo.floor = floor;
       extrasTrace.push(`写到第 ${floor + 1} 楼`); appendCatchTrace();
       writeExtras(job, floor);
       return;

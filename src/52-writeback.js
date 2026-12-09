@@ -93,6 +93,7 @@
       if (floor < 0) why = '没有哪层楼的正文变了';
     }
     if (floor >= 0) {
+      if (extrasJobInfo) extrasJobInfo.floor = floor;
       extrasTrace.push(`写到第 ${floor + 1} 楼`); appendCatchTrace();
       writeExtras(job, floor);
       return;
