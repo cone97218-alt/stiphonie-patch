@@ -91,7 +91,7 @@
       if (path === 'captureVoice' && !OPTIONS.captureVoice) closeCatch();
       if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
       if (path === 'extraSounds') {
-        try { top.localStorage.removeItem('stipn.soundNames4'); } catch { /* 忽略 */ }
+        try { top.localStorage.removeItem('stipn.soundNames5'); } catch { /* 忽略 */ }
         packNames = null;                      // 名单里那批额外名字跟着重算
         refreshFetchHook();
         installPackRows();                     // 开关一变，音效库跟着并/撤（撤的那一半要刷新页面才干净）

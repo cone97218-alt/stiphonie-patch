@@ -92,7 +92,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.36';
+  const VERSION = '1.21.37';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1437,9 +1437,15 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    */
   async function soundNames() {
     if (packNames) return packNames;
+    // 缓存里记着「音效库有多少个声音」：导入 / 删掉声音以后对不上就重算，
+    // 不然导入完音效包，模型还是拿不到新名字（indexedDB 的 count 很便宜，getAll 里带着 30MB 音频）
+    const count = await libraryCount();
     try {
-      const cached = JSON.parse(top.localStorage.getItem('stipn.soundNames4') || 'null');
-      if (cached?.sfx?.length || cached?.ambience?.length) { packNames = cached; return packNames; }
+      const cached = JSON.parse(top.localStorage.getItem('stipn.soundNames5') || 'null');
+      if (cached && cached.c === count && (cached.sfx?.length || cached.ambience?.length)) {
+        packNames = {sfx: cached.sfx, ambience: cached.ambience};
+        return packNames;
+      }
     } catch { /* 无痕模式 */ }
     const rows = [];
     try {
@@ -1454,9 +1460,33 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     addExtraNames(out);                      // ⑩ 额外音效包的名字（插件那份名单里没有）
     if (out?.sfx?.length || out?.ambience?.length) {
       packNames = out;
-      try { top.localStorage.setItem('stipn.soundNames4', JSON.stringify(out)); } catch { /* 忽略 */ }
+      try { top.localStorage.setItem('stipn.soundNames5', JSON.stringify({c: count, sfx: out.sfx, ambience: out.ambience})); } catch { /* 忽略 */ }
     }
     return out;
+  }
+
+  /** 音效库里现在有几个声音（只 count，不读音频） */
+  function libraryCount() {
+    return new Promise(resolve => {
+      try {
+        const idb = top.indexedDB;
+        if (!idb?.open) return resolve(-1);
+        const req = idb.open('st-iphonie-sounds-v1');
+        req.onupgradeneeded = () => { /* 空库 */ };
+        req.onerror = () => resolve(-1);
+        req.onsuccess = () => {
+          const db = req.result;
+          const done = n => { try { db.close(); } catch { /* 忽略 */ } resolve(n); };
+          try {
+            if (!db.objectStoreNames.contains('docs')) return done(0);
+            const all = db.transaction('docs', 'readonly').objectStore('docs').count();
+            all.onsuccess = () => done(Number(all.result) || 0);
+            all.onerror = () => done(-1);
+          } catch { done(-1); }
+        };
+        setTimeout(() => resolve(-1), 1500);
+      } catch { resolve(-1); }
+    });
   }
 
   /** pack.json 的行：优先让插件自己的 packRows 解析，读不懂再自己挑 */
@@ -2002,7 +2032,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (path === 'captureVoice' && !OPTIONS.captureVoice) closeCatch();
       if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
       if (path === 'extraSounds') {
-        try { top.localStorage.removeItem('stipn.soundNames4'); } catch { /* 忽略 */ }
+        try { top.localStorage.removeItem('stipn.soundNames5'); } catch { /* 忽略 */ }
         packNames = null;                      // 名单里那批额外名字跟着重算
         refreshFetchHook();
         installPackRows();                     // 开关一变，音效库跟着并/撤（撤的那一半要刷新页面才干净）
