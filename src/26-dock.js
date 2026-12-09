@@ -42,16 +42,29 @@
       const item = doc.createElement('button');
       item.type = 'button';
       item.setAttribute('role', 'menuitem');
-      item.textContent = voiceTarget >= 0 && target === '重新标注台词' ? `${label} · #${voiceTarget + 1}` : label;
+      const live = voiceBusy && voiceTarget >= 0 && target === '重新标注台词';
+      item.textContent = live ? `${label} · #${voiceTarget}` : label;
       item.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); dockRun(target); });
       menu.append(item);
     }
     doc.body.append(menu);
-    try {
-      const r = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();
-      menu.style.left = Math.max(8, Math.min(r.left, top.innerWidth - box.width - 8)) + 'px';
-      menu.style.top = Math.max(8, Math.min(r.bottom + 6, top.innerHeight - box.height - 8)) + 'px';
-    } catch { /* 忽略 */ }
+    const place = () => {
+      try {
+        const r = anchor.getBoundingClientRect();
+        const w = menu.offsetWidth || 160, h = menu.offsetHeight || 200;
+        const left = Math.max(8, Math.min(r.right - w, top.innerWidth - w - 8));
+        let topY = r.top - h - 6;
+        if (topY < 8) topY = Math.min(r.bottom + 6, top.innerHeight - h - 8);
+        menu.style.setProperty('left', Math.max(8, left) + 'px', 'important');
+        menu.style.setProperty('top', Math.max(8, topY) + 'px', 'important');
+        menu.style.setProperty('right', 'auto', 'important');
+        menu.style.setProperty('bottom', 'auto', 'important');
+        menu.style.setProperty('transform', 'none', 'important');
+        menu.style.setProperty('position', 'fixed', 'important');
+      } catch { /* 忽略 */ }
+    };
+    place();
+    top.requestAnimationFrame?.(place);
     dockMenu = menu;
     setTimeout(() => {
       const off = e => { if (!menu.contains(e.target)) { closeDockMenu(); doc.removeEventListener('pointerdown', off, true); } };

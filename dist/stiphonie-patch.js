@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.18';
+  const VERSION = '1.21.19';
   const CSS_ID = 'stipn-patch-css';
   /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
   const logBook = [];
@@ -359,16 +359,29 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const item = doc.createElement('button');
       item.type = 'button';
       item.setAttribute('role', 'menuitem');
-      item.textContent = voiceTarget >= 0 && target === '重新标注台词' ? `${label} · #${voiceTarget + 1}` : label;
+      const live = voiceBusy && voiceTarget >= 0 && target === '重新标注台词';
+      item.textContent = live ? `${label} · #${voiceTarget}` : label;
       item.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); dockRun(target); });
       menu.append(item);
     }
     doc.body.append(menu);
-    try {
-      const r = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();
-      menu.style.left = Math.max(8, Math.min(r.left, top.innerWidth - box.width - 8)) + 'px';
-      menu.style.top = Math.max(8, Math.min(r.bottom + 6, top.innerHeight - box.height - 8)) + 'px';
-    } catch { /* 忽略 */ }
+    const place = () => {
+      try {
+        const r = anchor.getBoundingClientRect();
+        const w = menu.offsetWidth || 160, h = menu.offsetHeight || 200;
+        const left = Math.max(8, Math.min(r.right - w, top.innerWidth - w - 8));
+        let topY = r.top - h - 6;
+        if (topY < 8) topY = Math.min(r.bottom + 6, top.innerHeight - h - 8);
+        menu.style.setProperty('left', Math.max(8, left) + 'px', 'important');
+        menu.style.setProperty('top', Math.max(8, topY) + 'px', 'important');
+        menu.style.setProperty('right', 'auto', 'important');
+        menu.style.setProperty('bottom', 'auto', 'important');
+        menu.style.setProperty('transform', 'none', 'important');
+        menu.style.setProperty('position', 'fixed', 'important');
+      } catch { /* 忽略 */ }
+    };
+    place();
+    top.requestAnimationFrame?.(place);
     dockMenu = menu;
     setTimeout(() => {
       const off = e => { if (!menu.contains(e.target)) { closeDockMenu(); doc.removeEventListener('pointerdown', off, true); } };
@@ -919,6 +932,27 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * 原生弹窗：全部压掉，内容记进日志本（面板 → 日志）
    * ------------------------------------------------------------------ */
   let toastOrig = null;
+  /** 原生弹窗：DOM 一出现就删（别人 bind 过 toastr 也拦得住） */
+  function watchNativeToasts() {
+    try {
+      if (doc.__stipnToastKill) return;
+      doc.__stipnToastKill = true;
+      const kill = node => {
+        try {
+          if (node.classList && node.classList.contains('toast')) { node.remove(); return; }
+          if (!node.querySelectorAll) return;
+          for (const el of node.querySelectorAll('.toast')) el.remove();
+        } catch { /* 忽略 */ }
+      };
+      const mo = new MutationObserver(records => {
+        for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) kill(n);
+      });
+      mo.observe(doc.body, {childList: true, subtree: true});
+      for (const el of doc.querySelectorAll('.toast')) el.remove();
+      cleanups.push(() => mo.disconnect());
+    } catch { /* 忽略 */ }
+  }
+
   function muteToasts(on) {
     try {
       const t = top.toastr;
@@ -1933,7 +1967,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 .stipn-row input[type=color]{flex:0 0 34px;width:34px;height:24px;padding:0;border:1px solid var(--stipn-line,rgba(255,255,255,.14));border-radius:7px;background:none;cursor:pointer;appearance:none;-webkit-appearance:none}
 .stipn-row input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
 .stipn-row input[type=color]::-webkit-color-swatch{border:0;border-radius:5px}
-.stipn-mini{flex:0 0 24px;width:24px;height:24px;line-height:1;border:0;background:none;color:inherit;opacity:.55;font-size:14px;cursor:pointer;padding:0}
+.stipn-mini{white-space:nowrap!important;flex:0 0 24px;width:24px;height:24px;line-height:1;border:0;background:none;color:inherit;opacity:.55;font-size:14px;cursor:pointer;padding:0}
 .stipn-mini:hover{opacity:1}
 .stipn-val{flex:0 0 48px;text-align:right;font-variant-numeric:tabular-nums;opacity:.7;font-size:13px}
 .stipn-foot{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--stipn-line,rgba(255,255,255,.14))}

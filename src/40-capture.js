@@ -148,6 +148,27 @@
    * 原生弹窗：全部压掉，内容记进日志本（面板 → 日志）
    * ------------------------------------------------------------------ */
   let toastOrig = null;
+  /** 原生弹窗：DOM 一出现就删（别人 bind 过 toastr 也拦得住） */
+  function watchNativeToasts() {
+    try {
+      if (doc.__stipnToastKill) return;
+      doc.__stipnToastKill = true;
+      const kill = node => {
+        try {
+          if (node.classList && node.classList.contains('toast')) { node.remove(); return; }
+          if (!node.querySelectorAll) return;
+          for (const el of node.querySelectorAll('.toast')) el.remove();
+        } catch { /* 忽略 */ }
+      };
+      const mo = new MutationObserver(records => {
+        for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) kill(n);
+      });
+      mo.observe(doc.body, {childList: true, subtree: true});
+      for (const el of doc.querySelectorAll('.toast')) el.remove();
+      cleanups.push(() => mo.disconnect());
+    } catch { /* 忽略 */ }
+  }
+
   function muteToasts(on) {
     try {
       const t = top.toastr;
