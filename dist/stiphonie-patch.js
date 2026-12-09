@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.26';
+  const VERSION = '1.21.27';
   const CSS_ID = 'stipn-patch-css';
   /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
   const logBook = [];
@@ -389,8 +389,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const item = doc.createElement('button');
       item.type = 'button';
       item.setAttribute('role', 'menuitem');
-      const live = voiceBusy && floor >= 0 && target === '重新标注台词';
-      item.textContent = live ? `${label} · #${floor}` : label;
+      const job = extrasJobInfo;
+      const running = voiceBusy && job && Number.isFinite(job.floor) && job.floor >= 0;
+      let text = label;
+      if (running && target === '重新标注台词') text = label + '中 · #' + job.floor;
+      else if (running && target === '整楼生成语音') text = label + ' · #' + job.floor + ' ' + job.done + '/' + job.total;
+      item.textContent = text;
       item.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); dockRun(target, currentFloor()); });
       menu.append(item);
     }
