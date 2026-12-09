@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.15';
+  const VERSION = '1.21.16';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -297,7 +297,41 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try {
       if (doc.__stipnToolMenu) return;
       doc.__stipnToolMenu = true;
+      /** 在原生菜单里加我们自己的两项：点它们等于依次点「更多语音操作」→ 子菜单对应项 */
+      const ensureOurs = menu => {
+        if (menu.dataset.stipnOwn === '1') return;
+        const btns = [...menu.querySelectorAll('button[role="menuitem"]')];
+        const more = btns.find(b => b.textContent.trim() === '更多语音操作');
+        if (!more) return;
+        menu.dataset.stipnOwn = '1';
+        more.style.display = 'none';
+        const mine = (label, target) => {
+          const b = doc.createElement('button');
+          b.type = 'button';
+          b.setAttribute('role', 'menuitem');
+          b.textContent = label;
+          b.addEventListener('click', e => {
+            e.preventDefault();
+            e.stopPropagation();
+            more.click();
+            setTimeout(() => {
+              try {
+                const sub = doc.querySelector('.sttts-context-menu');
+                const hit = sub && [...sub.querySelectorAll('button[role="menuitem"]')]
+                  .find(x => (x.dataset.stipnName || x.textContent.trim()) === target);
+                hit?.click();
+              } catch { /* 忽略 */ }
+            }, 60);
+          });
+          return b;
+        };
+        const a = mine(toolLabel({dataset: {stipnName: '重新标注台词'}}), '重新标注台词');
+        const b = mine('台词小窗', '台词小窗');
+        more.before(a, b);
+      };
+
       const relabel = menu => {
+        ensureOurs(menu);
         for (const b of menu.querySelectorAll('button[role="menuitem"]')) {
           if (!b.dataset.stipnName) b.dataset.stipnName = b.textContent.trim();
           b.textContent = toolLabel(b);
