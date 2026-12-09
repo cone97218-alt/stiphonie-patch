@@ -106,6 +106,7 @@
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
       appendCatchTrace();
+      voiceBusy = false;
       showChip(`${job.label} 没写进去（${why}）`);
       return;
     }
@@ -145,6 +146,7 @@
       if (!plan.added) {
         extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
         appendCatchTrace();
+        voiceBusy = false;
         showChip(`${job.label} 已写回 · 正文里已经有这些标签`);
         return;
       }
@@ -154,6 +156,7 @@
       try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
+      voiceBusy = false;
       showChip(`${job.label} 已写回 ${plan.added}（${job.summary}）`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }

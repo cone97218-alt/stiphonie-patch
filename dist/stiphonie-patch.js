@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.10';
+  const VERSION = '1.21.11';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -800,15 +800,18 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
    * 自动配音（没点按钮）时才退回到“哪层楼的正文变了”。
    */
   let voiceTarget = -1;
+  let voiceBusy = false;         // 一次配音进行中：这期间别的提示不要盖掉小胶囊
   let extrasTarget = null;
   function installFloorWatch() {
     try {
       if (doc.__stipnFloorWatch) return;
       doc.__stipnFloorWatch = true;
-      doc.addEventListener('click', e => {
+      const pick = e => {
         const mes = e.target?.closest?.('.mes[mesid]');
         if (mes) voiceTarget = Number(mes.getAttribute('mesid'));
-      }, true);
+      };
+      top.addEventListener('click', pick, true);
+      top.addEventListener('pointerdown', pick, true);
       cleanups.push(() => { try { delete doc.__stipnFloorWatch; } catch { /* 忽略 */ } });
     } catch { /* 忽略 */ }
   }
@@ -856,6 +859,36 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     close.addEventListener('click', () => hideChip());
     el.append(text, log, close);
     doc.body.append(el);
+    // 位置：上次拖到哪就还在哪
+    try {
+      const saved = JSON.parse(top.localStorage.getItem('stipn.chip.pos') || 'null');
+      if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
+        el.style.setProperty('left', Math.max(0, Math.min(saved.left, top.innerWidth - 80)) + 'px', 'important');
+        el.style.setProperty('top', Math.max(0, Math.min(saved.top, top.innerHeight - 40)) + 'px', 'important');
+      }
+    } catch { /* 忽略 */ }
+    // 拖动：按住胶囊空白处（不是按钮）拖动，松手后记住位置
+    let drag = null;
+    el.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      const r = el.getBoundingClientRect();
+      drag = {dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId};
+      try { el.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      e.preventDefault();
+    });
+    el.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const left = Math.max(0, Math.min(e.clientX - drag.dx, top.innerWidth - el.offsetWidth - 4));
+      const topY = Math.max(0, Math.min(e.clientY - drag.dy, top.innerHeight - el.offsetHeight - 4));
+      el.style.setProperty('left', left + 'px', 'important');
+      el.style.setProperty('top', topY + 'px', 'important');
+      e.preventDefault();
+    });
+    el.addEventListener('pointerup', e => {
+      if (!drag) return;
+      drag = null;
+      try { top.localStorage.setItem('stipn.chip.pos', JSON.stringify({left: el.offsetLeft, top: el.offsetTop})); } catch { /* 忽略 */ }
+    });
     return el;
   }
 
@@ -872,7 +905,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (on) {
         if (toastOrig) return;
         toastOrig = {info: t.info, success: t.success};
-        t.info = () => undefined;
+        t.info = function (msg, ...rest) {
+          // 补丁自己的提示改走小胶囊；别的（插件/其它扩展）的信息类弹窗直接不弹
+          if (String(rest[0] || '') !== '小手机·补丁' || voiceBusy) return;
+          try { showChip(String(msg ?? '').replace(/<[^>]+>/g, '')); } catch { /* 忽略 */ }
+        };
         t.success = () => undefined;
       } else if (toastOrig) {
         t.info = toastOrig.info;
@@ -890,11 +927,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try {
       const el = chipBox();
       el.querySelector('[data-text]').textContent = text;
+      clearTimeout(chipTimer);
       el.querySelector('[data-close]').style.display = '';
       el.style.display = 'flex';
-      muteToasts(true);
-      clearTimeout(chipTimer);
-      chipTimer = setTimeout(() => hideChip(), 300000);   // 兜底：5 分钟后自己消失
     } catch { /* 忽略 */ }
   }
   function hideChip() {
@@ -984,7 +1019,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) { showChip(`${floorLabel(voiceTarget)} 在标注台词`); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
+      if (voicing) { voiceBusy = true; showChip(`${floorLabel(voiceTarget)} 在标注台词`); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
@@ -1457,6 +1492,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
       appendCatchTrace();
+      voiceBusy = false;
       showChip(`${job.label} 没写进去（${why}）`);
       return;
     }
@@ -1496,6 +1532,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (!plan.added) {
         extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
         appendCatchTrace();
+        voiceBusy = false;
         showChip(`${job.label} 已写回 · 正文里已经有这些标签`);
         return;
       }
@@ -1505,6 +1542,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
+      voiceBusy = false;
       showChip(`${job.label} 已写回 ${plan.added}（${job.summary}）`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }
@@ -2525,6 +2563,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     installHiddenVoice();
     installFetchHook();
     installFloorWatch();
+    muteToasts(true);                 // 原生 info/success 弹窗一律不弹：补丁自己的走小胶囊，别人的直接压掉
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded > 0) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
@@ -2570,6 +2609,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try { doc.getElementById(WAND_ID)?.remove(); } catch { /* 忽略 */ }
     try { for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra'); } catch { /* 忽略 */ }
     try { restorePublicApi(); } catch { /* 忽略 */ }
+    try { muteToasts(false); } catch { /* 忽略 */ }
     try { hideChip(); } catch { /* 忽略 */ }
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');

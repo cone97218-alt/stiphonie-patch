@@ -121,15 +121,18 @@
    * 自动配音（没点按钮）时才退回到“哪层楼的正文变了”。
    */
   let voiceTarget = -1;
+  let voiceBusy = false;         // 一次配音进行中：这期间别的提示不要盖掉小胶囊
   let extrasTarget = null;
   function installFloorWatch() {
     try {
       if (doc.__stipnFloorWatch) return;
       doc.__stipnFloorWatch = true;
-      doc.addEventListener('click', e => {
+      const pick = e => {
         const mes = e.target?.closest?.('.mes[mesid]');
         if (mes) voiceTarget = Number(mes.getAttribute('mesid'));
-      }, true);
+      };
+      top.addEventListener('click', pick, true);
+      top.addEventListener('pointerdown', pick, true);
       cleanups.push(() => { try { delete doc.__stipnFloorWatch; } catch { /* 忽略 */ } });
     } catch { /* 忽略 */ }
   }
@@ -177,6 +180,36 @@
     close.addEventListener('click', () => hideChip());
     el.append(text, log, close);
     doc.body.append(el);
+    // 位置：上次拖到哪就还在哪
+    try {
+      const saved = JSON.parse(top.localStorage.getItem('stipn.chip.pos') || 'null');
+      if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
+        el.style.setProperty('left', Math.max(0, Math.min(saved.left, top.innerWidth - 80)) + 'px', 'important');
+        el.style.setProperty('top', Math.max(0, Math.min(saved.top, top.innerHeight - 40)) + 'px', 'important');
+      }
+    } catch { /* 忽略 */ }
+    // 拖动：按住胶囊空白处（不是按钮）拖动，松手后记住位置
+    let drag = null;
+    el.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      const r = el.getBoundingClientRect();
+      drag = {dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId};
+      try { el.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      e.preventDefault();
+    });
+    el.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const left = Math.max(0, Math.min(e.clientX - drag.dx, top.innerWidth - el.offsetWidth - 4));
+      const topY = Math.max(0, Math.min(e.clientY - drag.dy, top.innerHeight - el.offsetHeight - 4));
+      el.style.setProperty('left', left + 'px', 'important');
+      el.style.setProperty('top', topY + 'px', 'important');
+      e.preventDefault();
+    });
+    el.addEventListener('pointerup', e => {
+      if (!drag) return;
+      drag = null;
+      try { top.localStorage.setItem('stipn.chip.pos', JSON.stringify({left: el.offsetLeft, top: el.offsetTop})); } catch { /* 忽略 */ }
+    });
     return el;
   }
 
@@ -193,7 +226,11 @@
       if (on) {
         if (toastOrig) return;
         toastOrig = {info: t.info, success: t.success};
-        t.info = () => undefined;
+        t.info = function (msg, ...rest) {
+          // 补丁自己的提示改走小胶囊；别的（插件/其它扩展）的信息类弹窗直接不弹
+          if (String(rest[0] || '') !== '小手机·补丁' || voiceBusy) return;
+          try { showChip(String(msg ?? '').replace(/<[^>]+>/g, '')); } catch { /* 忽略 */ }
+        };
         t.success = () => undefined;
       } else if (toastOrig) {
         t.info = toastOrig.info;
@@ -211,11 +248,9 @@
     try {
       const el = chipBox();
       el.querySelector('[data-text]').textContent = text;
+      clearTimeout(chipTimer);
       el.querySelector('[data-close]').style.display = '';
       el.style.display = 'flex';
-      muteToasts(true);
-      clearTimeout(chipTimer);
-      chipTimer = setTimeout(() => hideChip(), 300000);   // 兜底：5 分钟后自己消失
     } catch { /* 忽略 */ }
   }
   function hideChip() {
@@ -305,7 +340,7 @@
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) { showChip(`${floorLabel(voiceTarget)} 在标注台词`); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
+      if (voicing) { voiceBusy = true; showChip(`${floorLabel(voiceTarget)} 在标注台词`); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
