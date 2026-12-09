@@ -50,6 +50,7 @@
     try { doc.getElementById(WAND_ID)?.remove(); } catch { /* 忽略 */ }
     try { for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra'); } catch { /* 忽略 */ }
     try { restorePublicApi(); } catch { /* 忽略 */ }
+    try { hideChip(); } catch { /* 忽略 */ }
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
   }

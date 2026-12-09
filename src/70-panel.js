@@ -16,7 +16,7 @@
     {tab:'外观', path:'waves.color', label:'颜色', type:'color', parent:'waves.enabled', hint:"空着就跟主题；选了就固定这个颜色（柱子和两个小标记一起变）"},
     {tab:'外观', path:'waves.readyDot', label:'就绪圆点', type:'switch', parent:'waves.enabled', hint:"已生成但还没播过的台词，波下面一个小圆点"},
     {tab:'外观', path:'waves.playedLine', label:'播过横线', type:'switch', parent:'waves.enabled', hint:"已经播过的台词，波下面一条小横线"},
-    {tab:'菜单', path:'tools.enabled', label:'按钮收进「更多」', type:'switch', hint:"把每层的「小手机工具」按钮收进酒馆原生的 ⋯ 菜单"},
+    {tab:'菜单', path:'tools.enabled', label:'按钮收进「更多」', type:'switch', hint:"把每层的「小手机工具」按钮收进酒馆原生的 ⋯ 菜单。纯净阅读这类主题会把 ⋯ 容器挪走，补丁发现按钮跑出楼层范围会自动留在原位"},
     {tab:'菜单', path:'tools.iconScale', label:'图标大小', type:'range', min:0.6, max:1, step:0.05, parent:'tools.enabled', hint:"收进 ⋯ 以后那个图标的尺寸倍率"},
     {tab:'菜单', path:'tools.hideDrawInMenu', label:'菜单里隐藏生图', type:'switch', hint:"去掉插件弹出菜单里的「生图 / 配图」那几行，和搬不搬家无关"},
     {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'补丁接管隐藏楼', type:'switch', hint:"不接管的话：隐藏楼的标签原样显示，也不能生成配音"},

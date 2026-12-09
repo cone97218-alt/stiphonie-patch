@@ -115,6 +115,53 @@
     } catch { /* 忽略 */ }
   }
 
+  /* ------------------------------------------------------------------ *
+   * 状态条：页面底部一个小胶囊，说“配音在跑 / 这次出了多少标签”
+   *    配音那一次请求会持续很久，它常驻；点 × 可以收起（不影响请求）。
+   *    只在真的有事要说的时候出现，不再用 toastr 刷屏。
+   * ------------------------------------------------------------------ */
+  let chipTimer = 0, chipSince = 0;
+  function chipBox() {
+    let el = doc.getElementById('stipn-chip');
+    if (el) return el;
+    el = doc.createElement('div');
+    el.id = 'stipn-chip';
+    el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:2147482900;display:none;align-items:center;gap:10px;max-width:calc(100vw - 32px);padding:6px 10px;border-radius:999px;background:rgba(18,18,26,.92);color:#e8e8ef;border:1px solid #4a4a5e;box-shadow:0 6px 18px rgba(0,0,0,.35);font:12.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)';
+    const text = doc.createElement('span');
+    text.setAttribute('data-text', '');
+    text.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    const close = doc.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('data-close', '');
+    close.title = '收起（不影响这次请求）';
+    close.style.cssText = 'flex:0 0 auto;border:0;background:none;color:#a9a9bd;font:15px/1 system-ui;padding:0 2px;cursor:pointer';
+    close.addEventListener('click', () => hideChip());
+    el.append(text, close);
+    doc.body.append(el);
+    return el;
+  }
+
+  /** sticky=true：一直挂着直到 hideChip；否则 ms 毫秒后自己消失 */
+  function showChip(text, {sticky = false, ms = 8000} = {}) {
+    try {
+      const el = chipBox();
+      el.style.bottom = doc.getElementById('stipn-catch')
+        ? 'calc(64vh + 16px)'
+        : 'calc(env(safe-area-inset-bottom,0px) + 84px)';
+      el.querySelector('[data-text]').textContent = text;
+      el.querySelector('[data-close]').style.display = sticky ? '' : 'none';
+      el.style.display = 'flex';
+      clearTimeout(chipTimer);
+      chipSince = Date.now();
+      if (sticky) chipTimer = setTimeout(hideChip, 180000);   // 兜底：不会永远挂着
+      else chipTimer = setTimeout(hideChip, ms);
+    } catch { /* 忽略 */ }
+  }
+  function hideChip() {
+    try { clearTimeout(chipTimer); doc.getElementById('stipn-chip')?.remove(); } catch { /* 忽略 */ }
+  }
+
   /** 请求体拆成一条条消息（解成正常文字，不显示转义） */
   function bodyParts(body) {
     const raw = String(body ?? '');
@@ -194,6 +241,7 @@
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
+      if (voicing) showChip('台词标注中…', {sticky: true});   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
@@ -219,7 +267,9 @@
           if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
         } catch { /* 拿不掉就按原样发 */ }
       }
-      const response = await original.call(this, input, sent);
+      let response;
+      try { response = await original.call(this, input, sent); }
+      catch (e) { if (voicing) hideChip(); throw e; }
       try {
         if (voicing) {
           response.clone().text().then(text => {
@@ -238,10 +288,9 @@
               w.__stipnLastVoice = report;
               console.info(TAG + '\n' + report);
               showCatch(report, focus);
-              try { top.toastr?.info?.('配音请求已贴在页面底部，点「只看重点」直接看补丁加的规则', '小手机·补丁'); } catch { /* 忽略 */ }
             }
             maybeExtras(answer);
-          }).catch(e => warn('读取配音返回', e, {toast: true}));
+          }).catch(e => { hideChip(); warn('读取配音返回', e, {toast: true}); });
         }
       } catch { /* 忽略 */ }
       return response;

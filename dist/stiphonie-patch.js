@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.5';
+  const VERSION = '1.21.6';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -219,6 +219,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   /* ------------------------------------------------------------------ *
    * ④ 工具按钮：搬进酒馆原生的「⋯ 更多」容器
+   *    有的主题/纯净阅读模式会把这个容器挪到别处，搬过去按钮就跑到左边去了：
+   *    搬完量一下位置，跑出这层楼的范围就搬回原位，并且这个主题下不再搬。
    * ------------------------------------------------------------------ */
   function extraHolder(mes) {
     const bar = mes.querySelector('.mes_buttons');
@@ -232,6 +234,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (!OPTIONS.tools.enabled) return;
     const btn = mes.querySelector('[data-sttts-tools]');
     if (!btn) return;
+    const bar = mes.querySelector('.mes_buttons');
+    if (!bar) return;
+    // 这个主题里已经判定过“搬过去会跑偏”：留在原位，别来回搬
+    if (mes.dataset.stipnKeep === '1') {
+      if (btn.parentElement !== bar) { btn.classList.remove('stipn-in-extra'); bar.prepend(btn); }
+      return;
+    }
     const holder = extraHolder(mes);
     if (!holder) return;                                        // 这个酒馆没有「更多」容器：先留在原位
     if (btn.parentElement !== holder) {
@@ -239,6 +248,14 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       log('工具按钮已搬进「更多」', mes.getAttribute('mesid'));
     }
     btn.classList.add('stipn-in-extra');
+    // 量一下：按钮被容器带出这层楼的范围（左边一截、或跑到楼上楼下去了）就搬回来
+    const b = btn.getBoundingClientRect(), m = mes.getBoundingClientRect();
+    if (b.width && m.width && (b.left < m.left - 60 || b.right > m.right + 60 || b.top < m.top - 60 || b.top > m.bottom + 60)) {
+      btn.classList.remove('stipn-in-extra');
+      bar.prepend(btn);
+      mes.dataset.stipnKeep = '1';
+      log('「更多」容器把这个主题的按钮带偏了，改回原位');
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -762,6 +779,53 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { /* 忽略 */ }
   }
 
+  /* ------------------------------------------------------------------ *
+   * 状态条：页面底部一个小胶囊，说“配音在跑 / 这次出了多少标签”
+   *    配音那一次请求会持续很久，它常驻；点 × 可以收起（不影响请求）。
+   *    只在真的有事要说的时候出现，不再用 toastr 刷屏。
+   * ------------------------------------------------------------------ */
+  let chipTimer = 0, chipSince = 0;
+  function chipBox() {
+    let el = doc.getElementById('stipn-chip');
+    if (el) return el;
+    el = doc.createElement('div');
+    el.id = 'stipn-chip';
+    el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:2147482900;display:none;align-items:center;gap:10px;max-width:calc(100vw - 32px);padding:6px 10px;border-radius:999px;background:rgba(18,18,26,.92);color:#e8e8ef;border:1px solid #4a4a5e;box-shadow:0 6px 18px rgba(0,0,0,.35);font:12.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)';
+    const text = doc.createElement('span');
+    text.setAttribute('data-text', '');
+    text.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    const close = doc.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('data-close', '');
+    close.title = '收起（不影响这次请求）';
+    close.style.cssText = 'flex:0 0 auto;border:0;background:none;color:#a9a9bd;font:15px/1 system-ui;padding:0 2px;cursor:pointer';
+    close.addEventListener('click', () => hideChip());
+    el.append(text, close);
+    doc.body.append(el);
+    return el;
+  }
+
+  /** sticky=true：一直挂着直到 hideChip；否则 ms 毫秒后自己消失 */
+  function showChip(text, {sticky = false, ms = 8000} = {}) {
+    try {
+      const el = chipBox();
+      el.style.bottom = doc.getElementById('stipn-catch')
+        ? 'calc(64vh + 16px)'
+        : 'calc(env(safe-area-inset-bottom,0px) + 84px)';
+      el.querySelector('[data-text]').textContent = text;
+      el.querySelector('[data-close]').style.display = sticky ? '' : 'none';
+      el.style.display = 'flex';
+      clearTimeout(chipTimer);
+      chipSince = Date.now();
+      if (sticky) chipTimer = setTimeout(hideChip, 180000);   // 兜底：不会永远挂着
+      else chipTimer = setTimeout(hideChip, ms);
+    } catch { /* 忽略 */ }
+  }
+  function hideChip() {
+    try { clearTimeout(chipTimer); doc.getElementById('stipn-chip')?.remove(); } catch { /* 忽略 */ }
+  }
+
   /** 请求体拆成一条条消息（解成正常文字，不显示转义） */
   function bodyParts(body) {
     const raw = String(body ?? '');
@@ -841,6 +905,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
+      if (voicing) showChip('台词标注中…', {sticky: true});   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
@@ -866,7 +931,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
         } catch { /* 拿不掉就按原样发 */ }
       }
-      const response = await original.call(this, input, sent);
+      let response;
+      try { response = await original.call(this, input, sent); }
+      catch (e) { if (voicing) hideChip(); throw e; }
       try {
         if (voicing) {
           response.clone().text().then(text => {
@@ -885,10 +952,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
               w.__stipnLastVoice = report;
               console.info(TAG + '\n' + report);
               showCatch(report, focus);
-              try { top.toastr?.info?.('配音请求已贴在页面底部，点「只看重点」直接看补丁加的规则', '小手机·补丁'); } catch { /* 忽略 */ }
             }
             maybeExtras(answer);
-          }).catch(e => warn('读取配音返回', e, {toast: true}));
+          }).catch(e => { hideChip(); warn('读取配音返回', e, {toast: true}); });
         }
       } catch { /* 忽略 */ }
       return response;
@@ -1272,9 +1338,17 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     else if (!sw.sounds && !sw.bgm) extrasTrace.push('⚠ 插件里音效和背景音乐都关着：写了也不会显示');
     else if (sounds.length && !sw.sounds) extrasTrace.push('⚠ 插件里音效关着：音效标签写了也不会显示');
     else if (bgm && !sw.bgm) extrasTrace.push('⚠ 插件里背景音乐关着：配乐标签写了也不会显示');
-    if (!sounds.length && !bgm) { extrasTrace.push('没有可写的标签'); appendCatchTrace(); return; }
+    if (!sounds.length && !bgm) {
+      extrasTrace.push('没有可写的标签');
+      appendCatchTrace();
+      showChip(`${rows.length} 台词 · 0 音效`);
+      return;
+    }
+    const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
+    extrasTrace.push(`标签：${summary}`);
     appendCatchTrace();
-    waitFloor({rows, sounds, bgm}, Date.now());
+    showChip(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
+    waitFloor({rows, sounds, bgm, summary}, Date.now());
   }
 
   /** 插件在自己那次生成里写完正文，等它落盘（最多 15 秒）；楼层用正文里的台词认 */
@@ -1285,6 +1359,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒，正文里一直没出现这次配音的台词，这次不写`);
       appendCatchTrace();
+      showChip(`${job.summary} · 没找到落盘的台词`);
       return;
     }
     setTimeout(() => waitFloor(job, started), 400);
@@ -1300,6 +1375,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (!plan.added) {
         extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
         appendCatchTrace();
+        showChip(job.summary + ' · 正文里已经有了');
         return;
       }
       m.mes = plan.text;
@@ -1308,7 +1384,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
-      try { top.toastr?.info?.(plan.added > 1 ? `顺手写进 ${plan.added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 没装 toastr 就算了 */ }
+      showChip(job.summary + ` · 已写回 ${plan.added}`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }
 
@@ -1530,7 +1606,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'外观', path:'waves.color', label:'颜色', type:'color', parent:'waves.enabled', hint:"空着就跟主题；选了就固定这个颜色（柱子和两个小标记一起变）"},
     {tab:'外观', path:'waves.readyDot', label:'就绪圆点', type:'switch', parent:'waves.enabled', hint:"已生成但还没播过的台词，波下面一个小圆点"},
     {tab:'外观', path:'waves.playedLine', label:'播过横线', type:'switch', parent:'waves.enabled', hint:"已经播过的台词，波下面一条小横线"},
-    {tab:'菜单', path:'tools.enabled', label:'按钮收进「更多」', type:'switch', hint:"把每层的「小手机工具」按钮收进酒馆原生的 ⋯ 菜单"},
+    {tab:'菜单', path:'tools.enabled', label:'按钮收进「更多」', type:'switch', hint:"把每层的「小手机工具」按钮收进酒馆原生的 ⋯ 菜单。纯净阅读这类主题会把 ⋯ 容器挪走，补丁发现按钮跑出楼层范围会自动留在原位"},
     {tab:'菜单', path:'tools.iconScale', label:'图标大小', type:'range', min:0.6, max:1, step:0.05, parent:'tools.enabled', hint:"收进 ⋯ 以后那个图标的尺寸倍率"},
     {tab:'菜单', path:'tools.hideDrawInMenu', label:'菜单里隐藏生图', type:'switch', hint:"去掉插件弹出菜单里的「生图 / 配图」那几行，和搬不搬家无关"},
     {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'补丁接管隐藏楼', type:'switch', hint:"不接管的话：隐藏楼的标签原样显示，也不能生成配音"},
@@ -2372,6 +2448,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     try { doc.getElementById(WAND_ID)?.remove(); } catch { /* 忽略 */ }
     try { for (const el of doc.querySelectorAll('.stipn-in-extra')) el.classList.remove('stipn-in-extra'); } catch { /* 忽略 */ }
     try { restorePublicApi(); } catch { /* 忽略 */ }
+    try { hideChip(); } catch { /* 忽略 */ }
     try { delete top.__stiphoniePatch; } catch { /* 忽略 */ }
     console.info(TAG + ' 已停用');
   }

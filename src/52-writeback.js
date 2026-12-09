@@ -66,9 +66,17 @@
     else if (!sw.sounds && !sw.bgm) extrasTrace.push('⚠ 插件里音效和背景音乐都关着：写了也不会显示');
     else if (sounds.length && !sw.sounds) extrasTrace.push('⚠ 插件里音效关着：音效标签写了也不会显示');
     else if (bgm && !sw.bgm) extrasTrace.push('⚠ 插件里背景音乐关着：配乐标签写了也不会显示');
-    if (!sounds.length && !bgm) { extrasTrace.push('没有可写的标签'); appendCatchTrace(); return; }
+    if (!sounds.length && !bgm) {
+      extrasTrace.push('没有可写的标签');
+      appendCatchTrace();
+      showChip(`${rows.length} 台词 · 0 音效`);
+      return;
+    }
+    const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
+    extrasTrace.push(`标签：${summary}`);
     appendCatchTrace();
-    waitFloor({rows, sounds, bgm}, Date.now());
+    showChip(summary, {sticky: true});     // 回答已经回来了：先把数字亮出来，写不写得进去另算
+    waitFloor({rows, sounds, bgm, summary}, Date.now());
   }
 
   /** 插件在自己那次生成里写完正文，等它落盘（最多 15 秒）；楼层用正文里的台词认 */
@@ -79,6 +87,7 @@
     if (Date.now() - started >= WAIT_MS) {
       extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒，正文里一直没出现这次配音的台词，这次不写`);
       appendCatchTrace();
+      showChip(`${job.summary} · 没找到落盘的台词`);
       return;
     }
     setTimeout(() => waitFloor(job, started), 400);
@@ -94,6 +103,7 @@
       if (!plan.added) {
         extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
         appendCatchTrace();
+        showChip(job.summary + ' · 正文里已经有了');
         return;
       }
       m.mes = plan.text;
@@ -102,6 +112,6 @@
       try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
       extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
       appendCatchTrace();
-      try { top.toastr?.info?.(plan.added > 1 ? `顺手写进 ${plan.added} 个音效/配乐标签` : '顺手写进 1 个音效/配乐标签', '小手机·补丁', {timeOut: 5000}); } catch { /* 没装 toastr 就算了 */ }
+      showChip(job.summary + ` · 已写回 ${plan.added}`);
     } catch (e) { warn('写回标签', e, {toast: true}); }
   }
