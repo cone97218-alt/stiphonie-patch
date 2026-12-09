@@ -89,7 +89,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.20';
+  const VERSION = '1.21.21';
   const CSS_ID = 'stipn-patch-css';
   /** 补丁的日志本：所有原来弹窗说的事都记在这里（面板 → 日志 里看） */
   const logBook = [];
@@ -328,6 +328,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     ['从这层看视觉小说', '从这层看视觉小说'],
   ];
   let dockMenu = null;
+  let dockRect = null;      // 最后一次真实的按钮位置
 
   function closeDockMenu() { try { dockMenu?.remove(); } catch { /* 忽略 */ } dockMenu = null; }
 
@@ -352,6 +353,11 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
   function openDockMenu(rect) {
     closeDockMenu();
+    if (!rect || !Number.isFinite(rect.left)) {
+      rect = dockRect;
+      if (!rect) { try { rect = JSON.parse(top.localStorage.getItem('stipn.dock.rect') || 'null'); } catch { /* 忽略 */ } }
+      if (!rect) { const w = top.innerWidth, h = top.innerHeight; rect = {left: w / 2 - 40, right: w / 2 + 40, top: h / 2, bottom: h / 2 + 20}; }
+    }
     const menu = doc.createElement('div');
     menu.className = 'sttts-context-menu';
     menu.setAttribute('role', 'menu');
@@ -417,6 +423,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         if (hit) {
           const r = hit.getBoundingClientRect();
           rect = {left: r.left, right: r.right, top: r.top, bottom: r.bottom};
+          if (r.width) { dockRect = rect; try { top.localStorage.setItem('stipn.dock.rect', JSON.stringify(rect)); } catch { /* 忽略 */ } }
           // 按下去就开菜单：比等 click 稳（酒馆点一下就把自己的菜单收起来了）
           setTimeout(() => { try { openDockMenu(rect); } catch (e) { pushLog('错误', '楼层工具打不开：' + (e && e.message)); } }, 0);
         }
