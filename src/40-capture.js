@@ -121,18 +121,15 @@
    * 自动配音（没点按钮）时才退回到“哪层楼的正文变了”。
    */
   let voiceTarget = -1;
-  let voiceBusy = false;         // 一次配音进行中：这期间别的提示不要盖掉小胶囊
   let extrasTarget = null;
   function installFloorWatch() {
     try {
       if (doc.__stipnFloorWatch) return;
       doc.__stipnFloorWatch = true;
-      const pick = e => {
+      doc.addEventListener('click', e => {
         const mes = e.target?.closest?.('.mes[mesid]');
         if (mes) voiceTarget = Number(mes.getAttribute('mesid'));
-      };
-      top.addEventListener('click', pick, true);
-      top.addEventListener('pointerdown', pick, true);
+      }, true);
       cleanups.push(() => { try { delete doc.__stipnFloorWatch; } catch { /* 忽略 */ } });
     } catch { /* 忽略 */ }
   }
@@ -156,83 +153,33 @@
   function chipBox() {
     let el = doc.getElementById('stipn-chip');
     if (el) return el;
-    // 酒馆主题会给 button / div 加 min-height、大内边距（移动端 44px 触控区），
-    // 所以这里全部用 !important 钉死成一条，不受主题影响。
     el = doc.createElement('div');
     el.id = 'stipn-chip';
-    el.style.cssText = 'position:fixed!important;left:8px!important;top:calc(env(safe-area-inset-top,0px) + 56px)!important;z-index:2147482900!important;display:none;box-sizing:border-box!important;align-items:center!important;gap:6px!important;max-width:calc(100vw - 16px)!important;width:auto!important;height:22px!important;min-height:0!important;max-height:22px!important;padding:0 6px!important;margin:0!important;border-radius:8px!important;background:rgba(18,18,26,.92)!important;color:#e8e8ef!important;border:1px solid #4a4a5e!important;box-shadow:0 4px 12px rgba(0,0,0,.3)!important;font:11.5px/22px system-ui,-apple-system,"PingFang SC",sans-serif!important;white-space:nowrap!important;overflow:hidden!important';
+    el.style.cssText = 'position:fixed;left:10px;top:calc(env(safe-area-inset-top,0px) + 62px);z-index:2147482900;display:none;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:6px 8px 6px 10px;border-radius:10px;background:rgba(18,18,26,.92);color:#e8e8ef;border:1px solid #4a4a5e;box-shadow:0 6px 18px rgba(0,0,0,.35);font:12.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)';
     const text = doc.createElement('span');
     text.setAttribute('data-text', '');
-    text.style.cssText = 'display:inline-block!important;height:22px!important;line-height:22px!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;max-width:calc(100vw - 120px)!important;padding:0!important;margin:0!important;font:11.5px/22px system-ui,-apple-system,"PingFang SC",sans-serif!important;color:#e8e8ef!important';
+    text.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
     const log = doc.createElement('button');
     log.type = 'button';
     log.setAttribute('data-log', '');
     log.textContent = '日志';
     log.title = '看这次配音的详细过程';
-    log.style.cssText = 'all:unset!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;height:16px!important;min-height:0!important;padding:0 5px!important;border:0!important;border-radius:5px!important;background:#2a2a38!important;color:#e8e8ef!important;font:10px/1 system-ui!important;cursor:pointer!important';
+    log.style.cssText = 'flex:0 0 auto;border:1px solid #5a5a72;background:#22222e;color:#e8e8ef;font:11.5px/1 system-ui;padding:3px 7px;border-radius:7px;cursor:pointer';
     log.addEventListener('click', () => { try { openExtrasLog(); } catch { /* 忽略 */ } });
     const close = doc.createElement('button');
     close.type = 'button';
     close.textContent = '×';
     close.setAttribute('data-close', '');
     close.title = '收起（不影响这次请求）';
-    close.style.cssText = 'all:unset!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 auto!important;width:16px!important;height:16px!important;min-height:0!important;padding:0!important;border:0!important;background:none!important;color:#a9a9bd!important;font:14px/1 system-ui!important;cursor:pointer!important';
+    close.style.cssText = 'flex:0 0 auto;border:0;background:none;color:#a9a9bd;font:15px/1 system-ui;padding:0 2px;cursor:pointer';
     close.addEventListener('click', () => hideChip());
     el.append(text, log, close);
     doc.body.append(el);
-    // 位置：上次拖到哪就还在哪
-    try {
-      const saved = JSON.parse(top.localStorage.getItem('stipn.chip.pos') || 'null');
-      if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
-        el.style.setProperty('left', Math.max(0, Math.min(saved.left, top.innerWidth - 80)) + 'px', 'important');
-        el.style.setProperty('top', Math.max(0, Math.min(saved.top, top.innerHeight - 40)) + 'px', 'important');
-      }
-    } catch { /* 忽略 */ }
-    // 拖动：按住胶囊空白处（不是按钮）拖动，松手后记住位置
-    let drag = null;
-    el.addEventListener('pointerdown', e => {
-      if (e.target.closest('button')) return;
-      const r = el.getBoundingClientRect();
-      drag = {dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId};
-      try { el.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
-      e.preventDefault();
-    });
-    el.addEventListener('pointermove', e => {
-      if (!drag || e.pointerId !== drag.id) return;
-      const left = Math.max(0, Math.min(e.clientX - drag.dx, top.innerWidth - el.offsetWidth - 4));
-      const topY = Math.max(0, Math.min(e.clientY - drag.dy, top.innerHeight - el.offsetHeight - 4));
-      el.style.setProperty('left', left + 'px', 'important');
-      el.style.setProperty('top', topY + 'px', 'important');
-      e.preventDefault();
-    });
-    el.addEventListener('pointerup', e => {
-      if (!drag) return;
-      drag = null;
-      try { top.localStorage.setItem('stipn.chip.pos', JSON.stringify({left: el.offsetLeft, top: el.offsetTop})); } catch { /* 忽略 */ }
-    });
     return el;
   }
 
-  /** 原生 info/success 弹窗：DOM 一出现就摘掉（别人用 bind 存了 toastr 引用也拦得住） */
-  function watchNativeToasts() {
-    try {
-      const kill = root => {
-        for (const el of root.querySelectorAll ? root.querySelectorAll('.toast-info,.toast-success') : []) el.remove();
-        if (root.classList && (root.classList.contains('toast-info') || root.classList.contains('toast-success'))) root.remove();
-      };
-      const mo = new MutationObserver(records => {
-        for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) kill(n);
-      });
-      mo.observe(doc.body, {childList: true, subtree: true});
-      cleanups.push(() => mo.disconnect());
-    } catch { /* 忽略 */ }
-  }
-
-  /**
-   * 小胶囊在的时候，把那些“信息类”弹窗全部压掉（info / success）：
-   * 插件自己的「正在标注这层的台词」「正在给这条回复配音」「已隐藏…」都在里面。
-   * 出错（warning / error）照旧弹，不然出问题就看不见了。
-   */
+  /** 配音期间把插件自己那些“进行中”的提示压掉（我们的小胶囊已经说了） */
+  const MUTED_TOASTS = [/正在标注这层的台词/, /正在给这条回复配音/, /^已隐藏/, /取消隐藏/];
   let toastOrig = null;
   function muteToasts(on) {
     try {
@@ -240,32 +187,26 @@
       if (!t) return;
       if (on) {
         if (toastOrig) return;
-        toastOrig = {info: t.info, success: t.success};
+        toastOrig = t.info;
         t.info = function (msg, ...rest) {
-          // 补丁自己的提示改走小胶囊；别的（插件/其它扩展）的信息类弹窗直接不弹
-          if (String(rest[0] || '') !== '小手机·补丁' || voiceBusy) return;
-          try { showChip(String(msg ?? '').replace(/<[^>]+>/g, '')); } catch { /* 忽略 */ }
+          if (MUTED_TOASTS.some(re => re.test(String(msg ?? '')))) return;
+          return toastOrig.call(this, msg, ...rest);
         };
-        t.success = () => undefined;
-      } else if (toastOrig) {
-        t.info = toastOrig.info;
-        t.success = toastOrig.success;
-        toastOrig = null;
-      }
+      } else if (toastOrig) { t.info = toastOrig; toastOrig = null; }
     } catch { /* 忽略 */ }
   }
 
-  /** 楼层说法：第 N 楼 / 本次配音（没有楼层信息时） */
-  const floorLabel = n => (Number.isFinite(n) && n >= 0) ? `#${n + 1}` : '';
-
-  /** 一直挂着，直到点 ×（成功也不自动消失，方便回头看） */
-  function showChip(text) {
+  /** sticky=true：一直挂着直到 hideChip；否则 ms 毫秒后自己消失 */
+  function showChip(text, {sticky = false, ms = 8000} = {}) {
     try {
       const el = chipBox();
       el.querySelector('[data-text]').textContent = text;
-      clearTimeout(chipTimer);
-      el.querySelector('[data-close]').style.display = '';
+      el.querySelector('[data-close]').style.display = sticky ? '' : 'none';
       el.style.display = 'flex';
+      muteToasts(sticky);
+      clearTimeout(chipTimer);
+      if (sticky) chipTimer = setTimeout(() => hideChip(), 180000);   // 兜底：不会永远挂着
+      else chipTimer = setTimeout(() => hideChip(), ms);
     } catch { /* 忽略 */ }
   }
   function hideChip() {
@@ -355,7 +296,7 @@
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) { voiceBusy = true; showChip(`${floorLabel(voiceTarget)} 在标注台词`); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
+      if (voicing) { showChip('台词标注中…', {sticky: true}); noteVoiceTarget(); }   // 先亮出来：取音效名单可能要等一下
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
       let addedRules = '';
@@ -383,7 +324,7 @@
       }
       let response;
       try { response = await original.call(this, input, sent); }
-      catch (e) { if (voicing) showChip(`${floorLabel(voiceTarget)} 请求出错（${e && e.message || '网络错误'}）`); throw e; }
+      catch (e) { if (voicing) hideChip(); throw e; }
       try {
         if (voicing) {
           response.clone().text().then(text => {
@@ -404,7 +345,7 @@
               showCatch(report, focus);
             }
             maybeExtras(answer);
-          }).catch(e => { warn('读取配音返回', e, {toast: true}); });
+          }).catch(e => { hideChip(); warn('读取配音返回', e, {toast: true}); });
         }
       } catch { /* 忽略 */ }
       return response;
