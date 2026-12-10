@@ -82,15 +82,12 @@
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
     // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着就一个字都不显示）
     captureVoice: false,
-    // 柏宝绘相册：把柏宝绘出的图同步进小手机的相册（相册和图片查看器就能看到）
-    //   只读消息上的 extra.bbiImage，不写正文、不碰楼层、不调任何绘图接口
-    bbAlbum: true,
     debug: false,
   };
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.45';
+  const VERSION = '1.21.46';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -1008,173 +1005,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /* ------------------------------------------------------------------ *
-   * ⑪ 柏宝绘相册：把柏宝绘出的图同步进小手机的相册
-   *    只读 message.extra.bbiImage（柏宝绘自己写在消息上的记录），
-   *    不写正文、不碰楼层、不调任何绘图接口。
-   *    相册和图片查看器读的都是小手机自己的图库，所以要把字节存进来：
-   *    按柏宝绘的文件路径去重，同一张图只会进相册一次。
-   *    存进来之前压成 1400px / JPEG 0.85，手机里不用留两份原图。
-   * ------------------------------------------------------------------ */
-  const BB_KEY = 'stipn.bbAlbum';          // 已经导过的柏宝绘路径
-  const BB_NAME = '柏宝绘_';                // 导进来的相册条目都用这个开头
-  const BB_MAX_EDGE = 1400;
-  const BB_QUALITY = 0.85;
-  let bbBusy = false;
-
-  /** 从一条消息里取出柏宝绘的图（只看当前这一页和已经画好的） */
-  function bbPicturesOf(message) {
-    const all = message?.extra?.bbiImage;
-    if (!all || typeof all !== 'object') return [];
-    const out = [];
-    const swipeKeys = Object.keys(all);
-    if (!swipeKeys.length) return out;
-    // 同一条消息可能有好几页：优先当前页，没有就全要（去重靠路径，不会重复）
-    const current = String(Number.isFinite(message?.swipe_id) ? message.swipe_id : 0);
-    const order = [current, ...swipeKeys.filter(k => k !== current)];
-    for (const key of order) {
-      const byRole = all[key];
-      if (!byRole || typeof byRole !== 'object') continue;
-      for (const [role, list] of Object.entries(byRole)) {
-        if (!Array.isArray(list)) continue;
-        for (const item of list) {
-          const path = String(item?.path || '').trim();
-          if (!/^\/?user\/images\//.test(path)) continue;
-          if (item?.status && item.status !== 'ready') continue;
-          out.push({
-            path: path.startsWith('/') ? path : '/' + path,
-            role: String(role || '').trim(),
-            prompt: String(item?.prompt || '').trim(),
-            seed: Number.isFinite(item?.seed) ? item.seed : null,
-            at: Number(item?.createdAt) || 0,
-            floor: -1,
-          });
-        }
-      }
-    }
-    return out;
-  }
-
-  /** 这个聊天里所有柏宝绘的图（按路径去重，楼层从 0 开始） */
-  function bbPicturesIn(chat) {
-    const seen = new Set(), out = [];
-    (chat || []).forEach((message, floor) => {
-      if (message?.is_user) return;
-      for (const item of bbPicturesOf(message)) {
-        if (seen.has(item.path)) continue;
-        seen.add(item.path);
-        out.push({...item, floor});
-      }
-    });
-    return out;
-  }
-
-  function bbDone() {
-    try { const raw = JSON.parse(top.localStorage.getItem(BB_KEY) || '{}'); return raw && typeof raw === 'object' ? raw : {}; } catch { return {}; }
-  }
-  function bbMark(path) {
-    try {
-      const done = bbDone();
-      done[path] = 1;
-      const keys = Object.keys(done);
-      if (keys.length > 3000) for (const k of keys.slice(0, keys.length - 3000)) delete done[k];
-      top.localStorage.setItem(BB_KEY, JSON.stringify(done));
-    } catch { /* 无痕模式 */ }
-  }
-
-  /** 面板桥：小手机的相册就在那个 iframe 里，加图要走它自己的接口 */
-  function bbPanelApi() {
-    try {
-      const frame = doc.querySelector('#sttts-panel iframe');
-      const win = frame?.contentWindow;
-      const bridge = top.__stIphoniePanelBridge;
-      if (!win || !bridge?.connect) return null;
-      const api = bridge.connect(win);
-      return api && typeof api.addPhoto === 'function' && typeof api.listPhotos === 'function' ? api : null;
-    } catch { return null; }
-  }
-
-  /** 压成 1400px 的 JPEG（压不了就用原图） */
-  async function bbShrink(blob) {
-    try {
-      if (!blob?.size) return null;
-      const bitmap = await createImageBitmap(blob);
-      const scale = Math.min(1, BB_MAX_EDGE / Math.max(bitmap.width || 1, bitmap.height || 1));
-      const w = Math.max(1, Math.round(bitmap.width * scale)), h = Math.max(1, Math.round(bitmap.height * scale));
-      const canvas = doc.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(bitmap, 0, 0, w, h);
-      try { bitmap.close?.(); } catch { /* 忽略 */ }
-      const out = await new Promise(resolve => { try { canvas.toBlob(b => resolve(b), 'image/jpeg', BB_QUALITY); } catch { resolve(null); } });
-      return out && out.size ? out : null;
-    } catch { return null; }
-  }
-
-  function bbTitleOf(item, stamp) {
-    const role = (item.role || context()?.name2 || '柏宝绘').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24);
-    const tail = item.seed != null ? item.seed : stamp;
-    return `${BB_NAME}${role}_${tail}.jpg`;
-  }
-
-  /** 同步一次：把聊天里还没进相册的柏宝绘图存进小手机相册 */
-  async function syncBaiBaiAlbum({ manual = false, limit = 30 } = {}) {
-    if (OPTIONS.bbAlbum === false && !manual) return { skipped: '关着' };
-    if (bbBusy) return { skipped: '正在同步' };
-    const api = bbPanelApi();
-    if (!api) return { skipped: '手机没打开（相册在手机里，打开手机再同步）' };
-    bbBusy = true;
-    try {
-      const chat = chatNow();
-      const todo = bbPicturesIn(chat);
-      if (!todo.length) { if (manual) notice('这个聊天里没有柏宝绘的图'); return { added: 0, total: 0 }; }
-      const done = bbDone();
-      let known = new Set();
-      try { known = new Set((await api.listPhotos()).map(row => String(row?.name || ''))); } catch { /* 读不到就只靠本地记录 */ }
-      let added = 0, failed = 0;
-      for (const item of todo) {
-        if (added >= limit) break;
-        if (done[item.path]) continue;
-        const stamp = item.at || Date.now();
-        const name = bbTitleOf(item, stamp);
-        if (known.has(name)) { bbMark(item.path); continue; }
-        try {
-          const res = await (originalFetch || top.fetch).call(top, item.path, {credentials: 'omit'});
-          if (!res.ok) throw Error('HTTP ' + res.status);
-          const raw = await res.blob();
-          const blob = await bbShrink(raw) || raw;
-          await api.addPhoto({name, blob, info: [
-            ['来源', '柏宝绘'],
-            ['角色', item.role || ''],
-            ['种子', item.seed != null ? String(item.seed) : ''],
-            ['提示词', item.prompt ? String(item.prompt).slice(0, 300) : ''],
-            ['楼层', item.floor >= 0 ? String(item.floor + 1) : ''],
-          ].filter(row => row[1] !== '')});
-          known.add(name);
-          bbMark(item.path);
-          added++;
-        } catch (e) { failed++; warn('同步柏宝绘相册', e); }
-      }
-      if (added || manual) notice(added ? `柏宝绘的图已存进相册：${added} 张` + (failed ? `（${failed} 张没取到）` : '') : '相册里已经是最新的了');
-      return {added, failed, total: todo.length};
-    } finally { bbBusy = false; }
-  }
-
-  /** 手机开着的时候顺手同步（没开着就什么都不做，不占流量） */
-  function installAlbumSync() {
-    try {
-      const timer = setInterval(() => {
-        if (OPTIONS.bbAlbum === false || bbBusy) return;
-        if (!bbPanelApi()) return;
-        syncBaiBaiAlbum({limit: 6}).catch(() => { /* 忽略 */ });
-      }, 8000);
-      cleanups.push(() => clearInterval(timer));
-    } catch { /* 忽略 */ }
-  }
-
-  /* ------------------------------------------------------------------ *
    * ⑦ 手动配音时顺手写音效 / 配歌
    *    插件只在“正文请求”（inline 模式）里带音效和配乐的规则；手动配音那次
    *    请求没有这两条，所以正文里永远不会有 <sfx>/<ambience>/<bgm>。
@@ -1935,8 +1765,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐）和 GD 音乐台（网易云 / JOOX），刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
-    {tab:'其他', path:'bbAlbum', label:'柏宝绘相册', type:'switch', hint:"把柏宝绘出的图同步进小手机的相册（相册、图片查看器、绘本都能用）。只读柏宝绘写在消息上的记录，不写正文、不调绘图接口；同一张图只会进一次，进来时压成 1400px 的 JPEG"},
-    {tab:'其他', action:'bbSync', label:'同步柏宝绘的图', type:'button', parent:'bbAlbum', hint:"现在就把这个聊天里还没进相册的柏宝绘的图存进来（小手机要开着，相册在里面）"},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条。默认关；关掉时底部那个黑框会立刻收掉"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
@@ -2237,11 +2065,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             if (!live) setTimeout(() => { try { top.location.reload(); } catch { /* 忽略 */ } }, 1600);
           }
           else if (item.action === 'diagnose') diagnose();
-          else if (item.action === 'bbSync') {
-            syncBaiBaiAlbum({manual: true}).then(r => {
-              if (r?.skipped) top.toastr?.info?.(r.skipped, '小手机·补丁', {timeOut: 6000});
-            }).catch(error => top.toastr?.error?.(error?.message || '同步失败', '小手机·补丁', {timeOut: 6000}));
-          }
         },
         reset() { resetPanel(); for (const i of PANEL_ITEMS) if (i.path) this.state[i.path] = getPath(OPTIONS, i.path); top.toastr?.info?.('已恢复默认', '小手机·补丁'); },
         /** 「现状」页：按当前开关，用大白话说清楚现在发生了什么、会有什么后果 */
@@ -2475,7 +2298,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     installHiddenVoice();
     installFetchHook();
     installFloorWatch();
-    installAlbumSync();                       // ⑪ 柏宝绘的图同步进相册（手机开着时才动）
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded > 0) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
@@ -2526,7 +2348,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, addGdSource, openPanel, resetPanel, hotUpdate, soundNames, findExtensionBase, syncAlbum: syncBaiBaiAlbum, soundModules: () => ({soundMod: !!soundMod, musicMod: !!musicMod}) };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, addGdSource, openPanel, resetPanel, hotUpdate, soundNames, findExtensionBase, soundModules: () => ({soundMod: !!soundMod, musicMod: !!musicMod}) };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

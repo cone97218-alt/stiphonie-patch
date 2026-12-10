@@ -29,8 +29,6 @@
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐）和 GD 音乐台（网易云 / JOOX），刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
-    {tab:'其他', path:'bbAlbum', label:'柏宝绘相册', type:'switch', hint:"把柏宝绘出的图同步进小手机的相册（相册、图片查看器、绘本都能用）。只读柏宝绘写在消息上的记录，不写正文、不调绘图接口；同一张图只会进一次，进来时压成 1400px 的 JPEG"},
-    {tab:'其他', action:'bbSync', label:'同步柏宝绘的图', type:'button', parent:'bbAlbum', hint:"现在就把这个聊天里还没进相册的柏宝绘的图存进来（小手机要开着，相册在里面）"},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条。默认关；关掉时底部那个黑框会立刻收掉"},
     {tab:'其他', path:'debug', label:'调试日志', type:'switch', hint:"控制台打印补丁自己的日志"},
     {tab:'其他', action:'diagnose', label:'自检', type:'button', hint:"打印当前状态并弹一条提示，用来确认补丁有没有跑起来"},
@@ -331,11 +329,6 @@
             if (!live) setTimeout(() => { try { top.location.reload(); } catch { /* 忽略 */ } }, 1600);
           }
           else if (item.action === 'diagnose') diagnose();
-          else if (item.action === 'bbSync') {
-            syncBaiBaiAlbum({manual: true}).then(r => {
-              if (r?.skipped) top.toastr?.info?.(r.skipped, '小手机·补丁', {timeOut: 6000});
-            }).catch(error => top.toastr?.error?.(error?.message || '同步失败', '小手机·补丁', {timeOut: 6000}));
-          }
         },
         reset() { resetPanel(); for (const i of PANEL_ITEMS) if (i.path) this.state[i.path] = getPath(OPTIONS, i.path); top.toastr?.info?.('已恢复默认', '小手机·补丁'); },
         /** 「现状」页：按当前开关，用大白话说清楚现在发生了什么、会有什么后果 */
