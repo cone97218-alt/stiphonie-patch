@@ -376,12 +376,4 @@
         queue();
       });
     }
-    // 正文请求前留一份“插件的音效/配乐/台词规则”快照（发请求时 extensionPrompts 可能已被清掉）
-    on('GENERATION_AFTER_COMMANDS', () => {
-      if (OPTIONS.storyPrompt?.strip === false) return;
-      try {
-        const now = storyRuleTexts();
-        if (now.length) ruleSnapshot = now;
-      } catch { /* 忽略 */ }
-    });
   }

@@ -60,12 +60,6 @@
       enabled: true,
       id: 'gd-music',
     },
-    // 正文请求里去掉插件的这几段规则：音效 / 配乐 / 台词（TTS）。
-    // 写故事那次一个标签都不出，音效、音乐、TTS 全留到手动配音那次请求
-    storyPrompt: {
-      strip: true,                            // 关掉 = 插件原样（正文里顺手写标签）
-      all: false,                             // true = 连插件别的规则（记忆、人设…）也一并去掉
-    },
     // 排查用：把「回复后单独配音」那次请求的正文和模型返回贴到页面上
     // （只在请求里带 ⇒ 的配音请求上生效；默认关，关着就一个字都不显示）
     captureVoice: false,
@@ -74,7 +68,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.51';
+  const VERSION = '1.21.52';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -678,14 +672,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         queue();
       });
     }
-    // 正文请求前留一份“插件的音效/配乐/台词规则”快照（发请求时 extensionPrompts 可能已被清掉）
-    on('GENERATION_AFTER_COMMANDS', () => {
-      if (OPTIONS.storyPrompt?.strip === false) return;
-      try {
-        const now = storyRuleTexts();
-        if (now.length) ruleSnapshot = now;
-      } catch { /* 忽略 */ }
-    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -874,9 +860,8 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
   function installFetchHook() {
     const w = top;
-    const wantStrip = OPTIONS.storyPrompt?.strip !== false;
     unwrapFetch(w);
-    if (!OPTIONS.captureVoice && !wantStrip) return;
+    if (!OPTIONS.captureVoice) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
     const original = w.fetch;
@@ -885,13 +870,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       const voicing = isVoicing(url, init?.body);
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
-      if (!voicing && wantStrip) {
-        // 正文请求：把插件的音效/配乐/台词规则拿掉，标签一律留到手动那一次
-        try {
-          const body = stripStoryRules(init?.body);
-          if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
-        } catch { /* 拿不掉就按原样发 */ }
-      }
       let response;
       try { response = await original.call(this, input, sent); }
       catch (e) { throw e; }
@@ -949,81 +927,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (!box.__only) box.__paint();
     } catch { /* 忽略 */ }
   }
-
-  /* ------------------------------------------------------------------ *
-   * ⑦-0 正文请求里剪掉「音效 / 配乐 / 台词」规则
-   *    插件把这三段随正文请求一起发（promptPlan / soundHost.promptPlan /
-   *    musicHost.promptPlan），于是写故事那次就顺手写了标签。
-   *    这里在发请求前把这三段从 messages 里剪掉（别的规则、正文原样不动），
-   *    标签就只会在手动配音那一次请求里出现。
-   *    规则原文从 context().extensionPrompts 里取（key 为 sttts.entry.*），
-   *    并在 GENERATION_AFTER_COMMANDS 时留一份快照，免得发请求时它已经被清掉。
-   * ------------------------------------------------------------------ */
-  const RULE_TESTS = [
-    t => /<ambience>/.test(t) && /<sfx>/.test(t),                       // 音效规则
-    t => /<bgm>/.test(t) && /(歌名|背景音乐|配乐)/.test(t),               // 配乐规则
-    t => /<(?:i-tts|tts)\b/.test(t) && /(台词|配音|朗读|角色\|情绪)/.test(t), // 台词/朗读规则
-  ];
-  let ruleSnapshot = [];
-
-  /** 这次注入的规则里，属于“音效 / 配乐 / 台词”的那几段 */
-  function storyRuleTexts() {
-    const out = [];
-    try {
-      const prompts = liveCtx()?.extensionPrompts || {};
-      const all = OPTIONS.storyPrompt?.all === true;
-      for (const [key, value] of Object.entries(prompts)) {
-        if (!key.startsWith('sttts.entry.') || key === 'sttts.entry.zz-keep') continue;
-        const text = typeof value === 'string' ? value : value?.value;
-        if (typeof text !== 'string') continue;
-        const t = text.trim();
-        if (t.length < 20) continue;
-        if (all || RULE_TESTS.some(test => test(t)) || /^【(?:音效|配乐|背景音乐|台词|配音|朗读)/.test(t)) out.push(t);
-      }
-    } catch { /* 忽略 */ }
-    return out;
-  }
-
-  /** 正文请求：把这几段规则从请求体里剪掉（返回新 body；没剪就不返回） */
-  function stripStoryRules(body) {
-    if (OPTIONS.storyPrompt?.strip === false) return null;
-    if (typeof body !== 'string' || body.length < 40) return null;
-    const texts = ruleSnapshot.length ? ruleSnapshot : storyRuleTexts();
-    if (!texts.length) return null;
-    let json;
-    try { json = JSON.parse(body); } catch { return null; }
-    let changed = false;
-    if (Array.isArray(json?.messages)) {
-      const kept = [];
-      for (const m of json.messages) {
-        if (typeof m?.content !== 'string' || !m.content) { kept.push(m); continue; }
-        let content = m.content;
-        for (const t of texts) if (content.includes(t)) content = content.split(t).join('');
-        if (content === m.content) { kept.push(m); continue; }
-        changed = true;
-        content = content.replace(/\n{3,}/g, '\n\n').trim();
-        if (content) kept.push({...m, content});
-      }
-      if (changed) json.messages = kept;
-    } else if (typeof json?.prompt === 'string') {
-      let prompt = json.prompt;
-      for (const t of texts) if (prompt.includes(t)) prompt = prompt.split(t).join('');
-      if (prompt !== json.prompt) { json.prompt = prompt.replace(/\n{3,}/g, '\n\n').trim(); changed = true; }
-    }
-    return changed ? JSON.stringify(json) : null;
-  }
-
-  /** 内容变长了，Content-Length 如果有就跟着改 */
-  function withLength(headers, body) {
-    try {
-      if (!headers) return headers;
-      const out = new Headers(headers);
-      if (out.has('content-length')) out.set('content-length', String(new TextEncoder().encode(body).length));
-      return out;
-    } catch { return headers; }
-  }
-
-  /** 占位词（模型写「无」的时候不要当成标签） */
 
   /* ------------------------------------------------------------------ *
    * ⑧ 默认音源：GD音乐台
@@ -1144,7 +1047,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   /** 出厂值：面板只存“和它不一样”的项 */
   const PANEL_DEFAULTS = JSON.parse(JSON.stringify(OPTIONS));
   const WAND_ID = 'stipn-wand-entry';
-  const PANEL_TABS = ['现状', '外观', '菜单', '隐藏楼层', '注入', '音乐', '其他'];
+  const PANEL_TABS = ['现状', '外观', '菜单', '隐藏楼层', '音乐', '其他'];
   // parent：总开关关掉时，这一项变灰不可点
   const PANEL_ITEMS = [
     {tab:'外观', path:'waves.enabled', label:'接管声波', type:'switch', hint:"让补丁接管声波外观：缩小、平滑、颜色"},
@@ -1160,8 +1063,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'补丁接管隐藏楼', type:'switch', hint:"不接管的话：隐藏楼的标签原样显示，也不能生成配音"},
     {tab:'隐藏楼层', path:'hiddenVoice.write', label:'允许生成配音', type:'switch', parent:'hiddenVoice.enabled', hint:"点配音时临时取消隐藏，写完自动改回；中途关页面下次打开补回"},
     {tab:'隐藏楼层', path:'hiddenVoice.render', label:'重画楼里的标签', type:'switch', parent:'hiddenVoice.enabled', hint:"把隐藏楼里的台词/音效/配乐标签重画成按钮，不存盘、模型看不到"},
-    {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
-    {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐）和 GD 音乐台（网易云 / JOOX），刷新一次可见"},
     {tab:'音乐', action:'gd', label:'重新添加默认音源', type:'button', parent:'defaultSource.enabled', hint:"重新加一遍（删过也能加回来），刷新页面后出现在音源列表"},
     {tab:'其他', path:'captureVoice', label:'抓配音请求', type:'switch', hint:"手动配音那一次请求贴到页面底部，含①补丁加进去的规则 ②全部提示词 ③模型返回；点「只看重点」只看规则那几条。默认关；关掉时底部那个黑框会立刻收掉"},
@@ -1224,7 +1125,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         for (const el of doc.body?.children || []) if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
       }
       if (path === 'captureVoice' && !OPTIONS.captureVoice) closeCatch();
-      if (path === 'captureVoice' || String(path).startsWith('storyPrompt')) refreshFetchHook();
+      if (path === 'captureVoice') refreshFetchHook();
       if (String(path).startsWith('defaultSource')) seedMusicSource();
     } catch { /* 忽略 */ }
   }
@@ -1493,11 +1394,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           else lines.push((on('hiddenVoice.render') ? '隐藏楼层里的标签会正常显示成按钮' : '隐藏楼层里的标签仍然是原文')
             + '，' + (on('hiddenVoice.write') ? '可以给它们生成配音（过程中会临时取消隐藏一两秒，随后自动改回）' : '但不能给它们生成配音'));
 
-          // 注入
-          const strip = on('storyPrompt.strip'), all = strip && on('storyPrompt.all');
-          lines.push(strip
-            ? `写故事那一次请求里，音效、配乐、台词规则都会被剪掉，正文里不会出现任何标签${all ? '；连记忆、人设、知情范围、防截断也一起剪了，正文质量会明显掉' : ''}`
-            : '写故事那一次请求保持插件原样，模型会在写正文时顺手写标签');
           const extras = [];
           lines.push('手动配音只出台词标签；BGM 和音效请用插件自己的「手动配音时一并标注 BGM 与音效」');
 
@@ -1514,7 +1410,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
 
           // 需要提醒的冲突
           if (!voiceOn) warns.push('插件的「正文语音」是关的：声波、配音、写回都不会发生');
-          if (strip && voiceOn && mode === 'inline') warns.push('插件现在是「正文里顺手写」，但正文请求的台词规则被剪掉了：正文不会有台词标签，只能靠手动配音补');
           if (on('hiddenVoice.enabled') && !on('hiddenVoice.write')) warns.push('隐藏楼能看见标签，但配不了音（「允许生成配音」关着）');
           return {lines, warns};
         },

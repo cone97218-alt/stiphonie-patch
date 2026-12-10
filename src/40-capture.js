@@ -184,9 +184,8 @@
   }
   function installFetchHook() {
     const w = top;
-    const wantStrip = OPTIONS.storyPrompt?.strip !== false;
     unwrapFetch(w);
-    if (!OPTIONS.captureVoice && !wantStrip) return;
+    if (!OPTIONS.captureVoice) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
     const original = w.fetch;
@@ -195,13 +194,6 @@
       const voicing = isVoicing(url, init?.body);
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
-      if (!voicing && wantStrip) {
-        // 正文请求：把插件的音效/配乐/台词规则拿掉，标签一律留到手动那一次
-        try {
-          const body = stripStoryRules(init?.body);
-          if (body) sent = {...init, body, headers: withLength(init?.headers, body)};
-        } catch { /* 拿不掉就按原样发 */ }
-      }
       let response;
       try { response = await original.call(this, input, sent); }
       catch (e) { throw e; }
