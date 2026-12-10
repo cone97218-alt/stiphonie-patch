@@ -1,9 +1,15 @@
 {
-  "version": "1.21.44",
+  "version": "1.21.45",
   "date": "2026-12-09",
   "requires": "ST-iPhonie 1.0.71+（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
+    "⑪ 柏宝绘相册：把柏宝绘出的图同步进小手机相册（相册 App 和图片查看器直接就能看、能翻、能保存）",
+    "只读消息上的 extra.bbiImage（柏宝绘自己写的记录），不写正文、不碰楼层、不调任何绘图接口；小手机在这条路上只负责「收图 + 显示」",
+    "按柏宝绘的文件路径去重：同一张图只会进相册一次（换页、重扫都不会重复）",
+    "进相册前压成 1400px / JPEG 0.85，手机上不用留两份原图（每张 200–400KB）",
+    "存进去的条目带来源/角色/种子/提示词/楼层，图片查看器里能看到这些信息",
+    "触发：手机开着时每 8 秒顺手同步几张（最多 6 张/次）；也可以在 面板 → 其他 → 同步柏宝绘的图 手动跑一次",
     "修 1.21.40 重构漏下的 NAME_LIMIT：删掉 48-soundpack.js 时把它的名字上限带走了，拿不到插件模块时会抛 ReferenceError，名单整个断掉（pack-names-test 抓到的）",
     "对着扩展 1.0.74 复查过：音效包格式（st-iphonie-sounds / readPack / soundRow 的 describe）、sttts.entry.sound 这个注入 key、data-sttts-tools / sttts-context-menu / data-sttts-state 这些选择器、host-pictures 的 insertVoiced 写回路径，都没变，补丁和那 4 个音效包照用",
     "1.0.74 的音效 App 重做了（磁带采样架、分轨切换、来源筛选、分组），导入的声音归在「我传的」里，说明文字照旧显示在版本行",
