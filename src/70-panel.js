@@ -22,9 +22,6 @@
     {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'补丁接管隐藏楼', type:'switch', hint:"不接管的话：隐藏楼的标签原样显示，也不能生成配音"},
     {tab:'隐藏楼层', path:'hiddenVoice.write', label:'允许生成配音', type:'switch', parent:'hiddenVoice.enabled', hint:"点配音时临时取消隐藏，写完自动改回；中途关页面下次打开补回"},
     {tab:'隐藏楼层', path:'hiddenVoice.render', label:'重画楼里的标签', type:'switch', parent:'hiddenVoice.enabled', hint:"把隐藏楼里的台词/音效/配乐标签重画成按钮，不存盘、模型看不到"},
-    {tab:'注入', path:'voiceExtras.sounds', label:'配音时补音效', type:'switch', need:'sounds', hint:'手动配音那一次请求里加音效规则，写回的 <sfx>/<ambience> 插在对应台词后面'},
-    {tab:'注入', path:'voiceExtras.soundRule', label:'音效规则文本', type:'text', rows:12, parent:'voiceExtras.sounds', hint:'补丁注入给模型的音效规则。点开可以改，空着＝用补丁内置那份；支持 {{氛围音}} {{音效}} {{名单}} {{说明}} 四个占位符，会被替换成音效库里的真实名字和它们的说明'},
-    {tab:'注入', path:'voiceExtras.bgm', label:'配音时补配乐', type:'switch', need:'bgm', hint:'手动配音那一次请求里加配乐规则，写回的 <bgm> 放正文最前面'},
     {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐）和 GD 音乐台（网易云 / JOOX），刷新一次可见"},
@@ -35,6 +32,9 @@
   ];
   const PANEL_CSS_ID = 'stipn-panel-css';
   let panelApp = null, panelBox = null, vueLoading = null;
+
+  /** 音效规则文本框已随 ⑦ 一起删掉（插件 1.0.75 自己会写 BGM/音效）；留个空实现给旧代码路径用 */
+  const defaultSoundRule = () => '';
 
   const getPath = (obj, p) => p.split('.').reduce((o, k) => o?.[k], obj);
   const setPath = (obj, p, v) => {
@@ -86,7 +86,7 @@
         for (const el of doc.body?.children || []) if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
       }
       if (path === 'captureVoice' && !OPTIONS.captureVoice) closeCatch();
-      if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
+      if (path === 'captureVoice' || String(path).startsWith('storyPrompt')) refreshFetchHook();
       if (String(path).startsWith('defaultSource')) seedMusicSource();
     } catch { /* 忽略 */ }
   }
@@ -337,9 +337,7 @@
           const S = ttsSettings() || {};
           const voiceOn = S.general?.voiceEnabled !== false;
           const mode = S.general?.voiceMode || 'inline';
-          const pluginSounds = S.sounds?.enabled === true;
-          const pluginBgm = !!(S.music?.bgm && S.music.bgm !== 'off');
-          const lines = [], warns = [];
+                          const lines = [], warns = [];
           const pct = Math.round((Number(this.state['waves.scale']) || 1) * 100);
           const color = this.state['waves.color'] || '';
 
@@ -363,11 +361,7 @@
             ? `写故事那一次请求里，音效、配乐、台词规则都会被剪掉，正文里不会出现任何标签${all ? '；连记忆、人设、知情范围、防截断也一起剪了，正文质量会明显掉' : ''}`
             : '写故事那一次请求保持插件原样，模型会在写正文时顺手写标签');
           const extras = [];
-          if (on('voiceExtras.sounds') && pluginSounds) extras.push('音效');
-          if (on('voiceExtras.bgm') && pluginBgm) extras.push('配乐');
-          lines.push(extras.length
-            ? `手动配音（点整楼生成语音 / 重新标注台词）时会顺带补上${extras.join('和')}，回来的标签自动插进正文`
-            : '手动配音只会出台词标签，不会补音效或配乐');
+          lines.push('手动配音只出台词标签；BGM 和音效请用插件自己的「手动配音时一并标注 BGM 与音效」');
 
           // 音乐
           lines.push(on('defaultSource.enabled')
@@ -383,9 +377,6 @@
           // 需要提醒的冲突
           if (!voiceOn) warns.push('插件的「正文语音」是关的：声波、配音、写回都不会发生');
           if (strip && voiceOn && mode === 'inline') warns.push('插件现在是「正文里顺手写」，但正文请求的台词规则被剪掉了：正文不会有台词标签，只能靠手动配音补');
-          if (on('voiceExtras.sounds') && !pluginSounds) warns.push('「配音时补音效」开着，但插件的「正文音效」是关的，实际不会补');
-          if (on('voiceExtras.bgm') && !pluginBgm) warns.push('「配音时补配乐」开着，但插件的「背景音乐」是关的，实际不会补');
-          if (strip && voiceOn && !on('voiceExtras.sounds') && !on('voiceExtras.bgm')) warns.push('正文不写标签、配音也不补：整条链上不会有任何标签');
           if (on('hiddenVoice.enabled') && !on('hiddenVoice.write')) warns.push('隐藏楼能看见标签，但配不了音（「允许生成配音」关着）');
           return {lines, warns};
         },

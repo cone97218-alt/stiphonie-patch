@@ -5,12 +5,12 @@
     watchMenus();
     installHiddenVoice();
     installFetchHook();
-    installFloorWatch();
+
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded > 0) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
     setTimeout(() => { if (seedMusicSource(false) !== 0) seedLive(); }, 4000);   // 插件设置可能还没加载好，再试一次
-    loadCoreRules();
+
     mountWand();
     let tries = 0;
     const boot = () => {
@@ -56,7 +56,7 @@
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, addGdSource, openPanel, resetPanel, hotUpdate, soundNames, findExtensionBase, soundModules: () => ({soundMod: !!soundMod, musicMod: !!musicMod}) };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, addGdSource, openPanel, resetPanel, hotUpdate, findExtensionBase };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

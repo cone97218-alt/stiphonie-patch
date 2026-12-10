@@ -115,54 +115,6 @@
     } catch { /* 忽略 */ }
   }
 
-  /**
-   * 这次配音是哪一层：只有“点在这层楼的工具按钮 / 菜单上”才算点过，
-   * 别的地方点一下（看正文、翻楼、点别层）不再算数 —— 以前那样会认错楼层。
-   * 自动配音（没点按钮）、或者点过的那层正文没变，就退回到“哪层楼的正文变了”。
-   */
-  let voiceTarget = -1;
-  let voiceTargetAt = 0;         // 什么时候点的：隔太久就不再信它
-  let voiceChatId = '';          // 上次记楼层时的聊天：换了聊天要作废
-  let extrasTarget = null;
-  /** 取聊天；换了聊天就把上次记的楼层作废（不然会往上一段聊天的楼层写） */
-  function chatNow() {
-    try {
-      const c = liveCtx();
-      const id = String(c?.chatId ?? '');
-      if (id !== voiceChatId) { voiceChatId = id; voiceTarget = -1; voiceTargetAt = 0; }
-      return c?.chat || [];
-    } catch { return []; }
-  }
-  function installFloorWatch() {
-    try {
-      if (doc.__stipnFloorWatch) return;
-      doc.__stipnFloorWatch = true;
-      doc.addEventListener('pointerdown', e => {
-        const hit = e.target?.closest?.('[data-sttts-tools], .sttts-context-menu');
-        const mes = hit?.closest?.('.mes[mesid]');
-        if (!mes) return;                                   // 点正文、点别处：不记楼层
-        const id = Number(mes.getAttribute('mesid'));
-        if (Number.isFinite(id) && id >= 0) {
-          voiceTarget = id;
-          voiceTargetAt = Date.now();
-          // 连“这是哪个聊天”一起记下：请求时对不上才作废（否则换聊天会把刚点的那层清掉）
-          try { voiceChatId = String(liveCtx()?.chatId ?? ''); } catch { /* 忽略 */ }
-        }
-      }, true);
-      cleanups.push(() => { try { delete doc.__stipnFloorWatch; } catch { /* 忽略 */ } });
-    } catch { /* 忽略 */ }
-  }
-  /** 请求发出去的那一刻，把各层楼现在的正文拍下来；回来时哪里变了就是哪里写完了 */
-  function noteVoiceTarget() {
-    try {
-      const chat = chatNow();
-      const isReply = i => !!chat[i] && !chat[i].is_user && !chat[i].is_system;
-      const fresh = Date.now() - voiceTargetAt < 120000;     // 两分钟内点的那一层才认
-      const t = fresh && Number.isFinite(voiceTarget) && isReply(voiceTarget) ? voiceTarget : -1;
-      extrasTarget = {floor: t, all: chat.map(m => String(m?.mes ?? ''))};
-    } catch { extrasTarget = null; }
-  }
-
   /** 请求体拆成一条条消息（解成正常文字，不显示转义） */
   function bodyParts(body) {
     const raw = String(body ?? '');
@@ -232,36 +184,18 @@
   }
   function installFetchHook() {
     const w = top;
-    const wantExtras = OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false;
     const wantStrip = OPTIONS.storyPrompt?.strip !== false;
     unwrapFetch(w);
-    if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
+    if (!OPTIONS.captureVoice && !wantStrip) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
     const original = w.fetch;
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) noteVoiceTarget();   // 请求发出的这一刻拍下各层正文
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
-      let addedRules = '';
-      let addedNote = '';
-      if (voicing && wantExtras) {
-        // 只在这一次配音请求上补「音效 / 配乐」两段规则
-        try {
-          const rules = extrasRules(await soundNames());
-          const body = rules ? injectExtras(init.body, rules) : null;
-          if (body) {
-            sent = {...init, body, headers: withLength(init?.headers, body)};
-            addedRules = rules;
-          } else {
-            addedNote = rules ? '请求体解不开，规则没加进去' : '开关或楼层状态决定不补';
-          }
-          if (!addedNote) addedNote = extrasNote;
-        } catch { addedNote = '补规则时出错'; /* 补不上就按原样发 */ }
-        if (!addedRules && !addedNote) addedNote = extrasNote;
-      } else if (!voicing && wantStrip) {
+      if (!voicing && wantStrip) {
         // 正文请求：把插件的音效/配乐/台词规则拿掉，标签一律留到手动那一次
         try {
           const body = stripStoryRules(init?.body);
@@ -272,25 +206,16 @@
       try { response = await original.call(this, input, sent); }
       catch (e) { throw e; }
       try {
-        if (voicing) {
+        if (voicing && OPTIONS.captureVoice) {
           response.clone().text().then(text => {
             const answer = readAnswer(text);
             if (!answer.trim()) return;
-            if (OPTIONS.captureVoice) {
-              // 用真正发出去的那份 body（含补丁刚加的音效/配乐规则），不是原始 body
-              const sentBody = sent?.body ?? init?.body;
-              const rulesBlock = addedRules || '（这次没补规则，原因：' + (addedNote || extrasNote || '未知') + '）';
-              const report = '【① 补丁这次加进去的规则】\n' + rulesBlock
-                + '\n\n' + formatBody(sentBody)
-                + '\n\n【模型返回】\n' + answer;
-              const focus = '【补丁这次加进去的规则】\n' + rulesBlock
-                + '\n\n【请求里跟音效/配乐有关的消息】\n' + focusBody(sentBody)
-                + '\n\n【模型返回】\n' + answer;
-              w.__stipnLastVoice = report;
-              console.info(TAG + '\n' + report);
-              showCatch(report, focus);
-            }
-            maybeExtras(answer);
+            const sentBody = sent?.body ?? init?.body;
+            const report = formatBody(sentBody) + '\n\n【模型返回】\n' + answer;
+            const focus = '【请求里跟音效/配乐有关的消息】\n' + focusBody(sentBody) + '\n\n【模型返回】\n' + answer;
+            w.__stipnLastVoice = report;
+            console.info(TAG + '\n' + report);
+            showCatch(report, focus);
           }).catch(e => { warn('读取配音返回', e, {toast: true}); });
         }
       } catch { /* 忽略 */ }

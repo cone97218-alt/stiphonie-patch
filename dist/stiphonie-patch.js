@@ -14,17 +14,11 @@
  *   ④-2 菜单屏蔽    去掉插件菜单里的「生图 / 配图」
  *   ④-3 隐藏楼层    隐藏（is_system）的楼也能配音，声波也显示回来
  *   ⑤ 抓配音请求    把配音那一次请求和返回贴到页面底部（排错用）
- *   ⑦ 配音补音效    手动配音那次请求里补规则，回来的标签写进正文
- *      ├─ @pure 区  纯函数：正则、readExtras()、planExtras()、规则文案。
- *      │           只吃字符串，不碰 DOM/定时器/网络；demo/pure-test.js
- *      │           会把这一段整段抠出来在 Node 里跑（毫秒级）
- *      └─ ⑦-0       正文请求里剪掉音效/配乐/台词规则
+ *   ⑦-0 正文干净    正文请求里剪掉音效/配乐/台词规则（标签只在手动配音那次出）
  *   ⑧ 默认音源      落月API（QQ/网易云）+ GD音乐台，缺了自动补
  *   ⑨ 控制面板      魔法棒 →「手机补丁」：Vue 面板，逐项开关，即时生效并本地保存
- *   ⑥ 公开接口      按楼层查语音（给目录/楼层管理类插件用）
  *
- * 排错约定：能静默的地方一律不静默——失败走 warn()（控制台 + 抓包框，
- * 关键路径还会弹一次提示）；写回过程的分步结果都在抓包的【写回结果】里。
+ * 排错约定：能静默的地方一律不静默——失败走 warn()（控制台 + 抓包框）。
  *
  * 引号和「（中文）」重复这两类问题不由补丁处理：台词格式用自由正文
  * （{{角色}}|{{情绪}}|{{文本}}）时，插件自己就不写引号、也不补译文。
@@ -61,13 +55,6 @@
       write: true,                            // 点「整楼生成语音 / 重新标注台词」时临时取消隐藏（写完自动恢复）
       render: true,                           // 隐藏楼层里已有的标签也画成声波（同步假渲染，不存盘）
     },
-    // 手动配音（回复后单独配音 / 整楼生成语音）时，把「正文音效」「背景音乐」的规则
-    // 一起补进那一次请求，并把模型写的 <sfx>/<ambience>/<bgm> 写回正文
-    voiceExtras: {
-      sounds: true,                           // 音效库开着时才补（设置 → 音效 → 正文音效）
-      bgm: true,                              // 背景音乐没关时才补（设置 → 音乐）
-      soundRule: '',                          // 自己改的音效规则；空 = 用补丁内置那份
-    },
     // 默认音源：列表里没有这条时帮你加一条（刷新一次页面才在设置里看到）
     defaultSource: {
       enabled: true,
@@ -87,7 +74,7 @@
   // ================================================================
 
   const TAG = '[小手机·补丁]';
-  const VERSION = '1.21.50';
+  const VERSION = '1.21.51';
   const CSS_ID = 'stipn-patch-css';
 
   // 酒馆助手的脚本可能跑在页面里的框里：正文和酒馆都在外面那一层
@@ -818,54 +805,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { /* 忽略 */ }
   }
 
-  /**
-   * 这次配音是哪一层：只有“点在这层楼的工具按钮 / 菜单上”才算点过，
-   * 别的地方点一下（看正文、翻楼、点别层）不再算数 —— 以前那样会认错楼层。
-   * 自动配音（没点按钮）、或者点过的那层正文没变，就退回到“哪层楼的正文变了”。
-   */
-  let voiceTarget = -1;
-  let voiceTargetAt = 0;         // 什么时候点的：隔太久就不再信它
-  let voiceChatId = '';          // 上次记楼层时的聊天：换了聊天要作废
-  let extrasTarget = null;
-  /** 取聊天；换了聊天就把上次记的楼层作废（不然会往上一段聊天的楼层写） */
-  function chatNow() {
-    try {
-      const c = liveCtx();
-      const id = String(c?.chatId ?? '');
-      if (id !== voiceChatId) { voiceChatId = id; voiceTarget = -1; voiceTargetAt = 0; }
-      return c?.chat || [];
-    } catch { return []; }
-  }
-  function installFloorWatch() {
-    try {
-      if (doc.__stipnFloorWatch) return;
-      doc.__stipnFloorWatch = true;
-      doc.addEventListener('pointerdown', e => {
-        const hit = e.target?.closest?.('[data-sttts-tools], .sttts-context-menu');
-        const mes = hit?.closest?.('.mes[mesid]');
-        if (!mes) return;                                   // 点正文、点别处：不记楼层
-        const id = Number(mes.getAttribute('mesid'));
-        if (Number.isFinite(id) && id >= 0) {
-          voiceTarget = id;
-          voiceTargetAt = Date.now();
-          // 连“这是哪个聊天”一起记下：请求时对不上才作废（否则换聊天会把刚点的那层清掉）
-          try { voiceChatId = String(liveCtx()?.chatId ?? ''); } catch { /* 忽略 */ }
-        }
-      }, true);
-      cleanups.push(() => { try { delete doc.__stipnFloorWatch; } catch { /* 忽略 */ } });
-    } catch { /* 忽略 */ }
-  }
-  /** 请求发出去的那一刻，把各层楼现在的正文拍下来；回来时哪里变了就是哪里写完了 */
-  function noteVoiceTarget() {
-    try {
-      const chat = chatNow();
-      const isReply = i => !!chat[i] && !chat[i].is_user && !chat[i].is_system;
-      const fresh = Date.now() - voiceTargetAt < 120000;     // 两分钟内点的那一层才认
-      const t = fresh && Number.isFinite(voiceTarget) && isReply(voiceTarget) ? voiceTarget : -1;
-      extrasTarget = {floor: t, all: chat.map(m => String(m?.mes ?? ''))};
-    } catch { extrasTarget = null; }
-  }
-
   /** 请求体拆成一条条消息（解成正常文字，不显示转义） */
   function bodyParts(body) {
     const raw = String(body ?? '');
@@ -935,36 +874,18 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
   function installFetchHook() {
     const w = top;
-    const wantExtras = OPTIONS.voiceExtras?.sounds !== false || OPTIONS.voiceExtras?.bgm !== false;
     const wantStrip = OPTIONS.storyPrompt?.strip !== false;
     unwrapFetch(w);
-    if (!OPTIONS.captureVoice && !wantExtras && !wantStrip) return;
+    if (!OPTIONS.captureVoice && !wantStrip) return;
     if (typeof w.fetch !== 'function' || w.fetch.__stipnCapture) return;
     originalFetch = w.fetch;
     const original = w.fetch;
     const wrapped = async function (input, init) {
       const url = String(typeof input === 'string' ? input : input?.url || '');
       const voicing = isVoicing(url, init?.body);
-      if (voicing) noteVoiceTarget();   // 请求发出的这一刻拍下各层正文
       if (voicing && unhideJob) unhideJob.requested = true;   // 请求真的发出去了，之后就不再强行保持未隐藏
       let sent = init;
-      let addedRules = '';
-      let addedNote = '';
-      if (voicing && wantExtras) {
-        // 只在这一次配音请求上补「音效 / 配乐」两段规则
-        try {
-          const rules = extrasRules(await soundNames());
-          const body = rules ? injectExtras(init.body, rules) : null;
-          if (body) {
-            sent = {...init, body, headers: withLength(init?.headers, body)};
-            addedRules = rules;
-          } else {
-            addedNote = rules ? '请求体解不开，规则没加进去' : '开关或楼层状态决定不补';
-          }
-          if (!addedNote) addedNote = extrasNote;
-        } catch { addedNote = '补规则时出错'; /* 补不上就按原样发 */ }
-        if (!addedRules && !addedNote) addedNote = extrasNote;
-      } else if (!voicing && wantStrip) {
+      if (!voicing && wantStrip) {
         // 正文请求：把插件的音效/配乐/台词规则拿掉，标签一律留到手动那一次
         try {
           const body = stripStoryRules(init?.body);
@@ -975,25 +896,16 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       try { response = await original.call(this, input, sent); }
       catch (e) { throw e; }
       try {
-        if (voicing) {
+        if (voicing && OPTIONS.captureVoice) {
           response.clone().text().then(text => {
             const answer = readAnswer(text);
             if (!answer.trim()) return;
-            if (OPTIONS.captureVoice) {
-              // 用真正发出去的那份 body（含补丁刚加的音效/配乐规则），不是原始 body
-              const sentBody = sent?.body ?? init?.body;
-              const rulesBlock = addedRules || '（这次没补规则，原因：' + (addedNote || extrasNote || '未知') + '）';
-              const report = '【① 补丁这次加进去的规则】\n' + rulesBlock
-                + '\n\n' + formatBody(sentBody)
-                + '\n\n【模型返回】\n' + answer;
-              const focus = '【补丁这次加进去的规则】\n' + rulesBlock
-                + '\n\n【请求里跟音效/配乐有关的消息】\n' + focusBody(sentBody)
-                + '\n\n【模型返回】\n' + answer;
-              w.__stipnLastVoice = report;
-              console.info(TAG + '\n' + report);
-              showCatch(report, focus);
-            }
-            maybeExtras(answer);
+            const sentBody = sent?.body ?? init?.body;
+            const report = formatBody(sentBody) + '\n\n【模型返回】\n' + answer;
+            const focus = '【请求里跟音效/配乐有关的消息】\n' + focusBody(sentBody) + '\n\n【模型返回】\n' + answer;
+            w.__stipnLastVoice = report;
+            console.info(TAG + '\n' + report);
+            showCatch(report, focus);
           }).catch(e => { warn('读取配音返回', e, {toast: true}); });
         }
       } catch { /* 忽略 */ }
@@ -1005,15 +917,10 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   }
 
   /* ------------------------------------------------------------------ *
-   * ⑦ 手动配音时顺手写音效 / 配歌
-   *    插件只在“正文请求”（inline 模式）里带音效和配乐的规则；手动配音那次
-   *    请求没有这两条，所以正文里永远不会有 <sfx>/<ambience>/<bgm>。
-   *    做法：① 在这次请求上补两段规则（带音效库名单）；
-   *         ② 读回模型答的标签，等插件把台词写进楼层后，把标签插到对应台词后面。
-   *    只动“带 ⇒ 的配音请求”，读回用 response.clone()，不改插件自己的提示词。
+   * 公共小工具：找到插件自己的目录 + 抓包框追加
+   *   1.0.75 起插件自己把 BGM / 音效并进「回复后单独请求 / 手动配音」那次请求，
+   *   补丁原来的 ⑦（补音效规则 + 写回标签）整套删掉了。
    * ------------------------------------------------------------------ */
-
-  /** 扩展自己的目录（sounds/pack.json、ui/index.html 都从这儿取） */
   function findExtensionBase() {
     try {
       const folders = [...(top.__stIphonieCopies || [])];
@@ -1028,524 +935,19 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     } catch { /* 忽略 */ }
     return '';
   }
-  /* @pure-begin 纯函数集中区：只吃字符串和普通对象，不碰 DOM/定时器/网络。测试脚本会把这一段整段抠出来在 Node 里跑 */  const SND_TAG = /<(sfx|ambience)\b[^>]*>([^<>]{0,300}?)<\/\1\s*>/gi;
-  const BGM_TAG = /<bgm\b[^>]*>([^<>]{1,200}?)<\/bgm\s*>/gi;
 
-  const normText = v => String(v ?? '').replace(/[“”「」『』"'\s]/g, '').replace(/[。！？!?…~～，,、.]+$/g, '');
-
-  const PLACEHOLDER = /^(?:无|没有|none|null|n\/a|—+|－+|-+|\/|空)$/i;
-  const cleanTagText = t => {
-    const inner = String(t || '').replace(/^<\w+[^>]*>|<\/\w+>$/g, '').split('|')[0].trim();
-    return PLACEHOLDER.test(inner);
-  };
-
-  /** 从模型返回里挑出配音行和音效 / 配乐标签 */
-  function readExtras(answer) {
-    const rows = [], sounds = [];
-    let bgm = '';
-    const text = String(answer ?? '');
-    const NO_TAG = new RegExp(SND_TAG.source, 'gi');
-    let anchor = null;   // 上一句：{said, n, row}；单独一行的标签挂到它上面
-    const push = (tag, said, row) => {
-      if (cleanTagText(tag)) return;
-      sounds.push({said: said || '', n: normText(said || ''), tag, row: row || null});
-    };
-    for (const line of text.split(/\r?\n/)) {
-      const m = /^\s*(?:[-*•·]|\d+[.、)）])?\s*(.+?)\s*(?:⇒|=>|→|➡)\s*(.+?)\s*$/.exec(line);
-      if (m) {
-        const said = m[1].replace(/^[“"「『‘'\s]+|[”"」』’'\s]+$/g, '').trim();
-        const right = m[2].trim();
-        // 右边有台词标签的才是配音行（插件的 voicedRows 也是这么判的）
-        if (/<\/?(?:i-tts|tts)\b/i.test(right)) {
-          // 配音行后面可能也跟了音效标签，写正文时要去掉（插件会自己把这一行整体换进正文）
-          const voiced = right.replace(NO_TAG, '').trim();
-          const row = {said, voiced};
-          rows.push(row);
-          for (const t of line.matchAll(SND_TAG)) push(t[0], said, row);
-          anchor = {said, n: normText(said), row};
-        } else {
-          // 声音行：`原话 ⇒ <sfx>名字</sfx>`，原话是正文里那一句，补丁照着它回正文找位置
-          for (const t of right.matchAll(SND_TAG)) push(t[0], said, null);
-          anchor = {said, n: normText(said), row: null};
-        }
-        continue;
-      }
-      const tags = [...line.matchAll(SND_TAG)];
-      if (!tags.length) {
-        const plain = line.replace(/^\s*(?:[-*•·]|\d+[.、)）])?\s*/, '').trim();
-        // 「【音效】」「配乐：」这种小节标题不是句子，不能当锚点
-        if (plain && !/^【[^】]*】$/.test(plain) && !/[:：]$/.test(plain)) anchor = {said: plain, n: normText(plain), row: null};
-        continue;
-      }
-      // 标签前面还有字（「他推开门。<sfx>开门</sfx>」）：就挂这句
-      // 标签自己占一行：挂到上面那句（上面是台词行就用它的原句）
-      const before = line.slice(0, tags[0].index).replace(/^(?:原句|原话|台词)\s*[:：]\s*/, '').trim();
-      const host = before ? {said: before, n: normText(before), row: null} : anchor;
-      for (const t of tags) push(t[0], host?.said || '', host?.row || null);
-      if (before) anchor = host;
-    }
-    const found = [...text.matchAll(BGM_TAG)].filter(t => t[1] && !PLACEHOLDER.test(t[1].trim()));
-    if (found.length) bgm = found[found.length - 1][0];
-    return {rows, sounds, bgm};
-  }
-
-  /** 这次配音是哪一层楼：点过哪个菜单就是哪层，自动配音取最新一条角色回复 */
-  /**
-   * 这次配音是哪一层楼。
-   * 只认**角色的回复楼层**：点过的那个（lastMesid）如果是 user 楼层就不算——
-   * 「转述」玩法里 AI 会把 user 那段话原样复述一遍，两边文字一样，认错楼层就会把标签写进 user 消息里。
-   */
-
-  function planExtras(text, job) {
-    let out = String(text ?? ''), cursor = 0, added = 0, skipped = 0;
-    const rows = job?.rows || [], sounds = job?.sounds || [];
-    // 原句和配音行的对应：精确 → 去标点 → 互相包含（至少 6 个字）
-    const rowFor = said => {
-      const n = normText(said);
-      return rows.find(r => r.said === said)
-        || rows.find(r => normText(r.said) === n)
-        || rows.find(r => {
-          const rn = normText(r.said);
-          return n.length >= 6 && rn.length >= 6 && (rn.includes(n) || n.includes(rn));
-        })
-        || null;
-    };
-    for (const {said, n, tag, row: host} of sounds) {
-      if (out.includes(tag)) { skipped++; continue; }
-      // 标签自己占一行时，解析阶段已经把它挂到上面那句/那条台词上了
-      const row = host || rowFor(n || normText(said));
-      let at = -1;
-      if (row) { at = out.indexOf(row.voiced, cursor); if (at < 0) at = out.indexOf(row.voiced); }
-      if (at >= 0) { at += row.voiced.length; cursor = at; }
-      // 对不上配音行：直接在正文里找到那句原话，插在它后面
-      else if (said || n) {
-        const probe = said || n;
-        let hit = out.indexOf(probe, cursor);
-        if (hit < 0) hit = out.indexOf(probe);
-        at = hit >= 0 ? hit + probe.length : out.length;
-        // 原话正好是引号里那一句时，别把标签塞进引号里；也跳过紧跟的句末标点
-        if (hit >= 0) while (/[”」』"’。！？!?…~～]/.test(out[at] || '')) at++;
-        if (hit >= 0) cursor = at;
-      } else at = out.length;
-      out = out.slice(0, at) + tag + out.slice(at);
-      added++;
-    }
-    // 配乐一律提到最前面：模型把它写在中间、结尾还是根本没写位置，这里统一搬到开头
-    if (job?.bgm) {
-      const bgmRe = new RegExp(BGM_TAG.source, 'gi');
-      const stripped = out.replace(bgmRe, '').replace(/^[ \t]+|[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
-      const want = job.bgm + (stripped ? '\n' + stripped : '');
-      if (want !== out) { out = want; added++; }
-    }
-    return {text: out, added, skipped};
-  }
-  const SOUND_RULE_TEXT = [
-    '【音效】这次只输出「原话 ⇒ 内容」这样的行，不要重写正文。插件按你抄的原话把标签放回正文，标签本身不显示：',
-    '· 跟着某句台词发生的声音：直接接在那一行台词后面，例：「门开了」 ⇒ “门开了”<tts>…</tts><sfx>开门</sfx>',
-    '· 旁白里的声音：另起一行，原话照抄正文里那一句（一字不差，不要改写、不要缩到认不出来），例：他推开门，湿冷的风灌了进来。 ⇒ <sfx>开门</sfx>',
-    '· 氛围音：同样用「原话 ⇒ <ambience>名字</ambience>」写在场景开始的那一句上，会一直循环到下一个氛围音；场景安静下来写 <ambience>停</ambience>。场景没变就不要再写。',
-    '· 力度明显时写 <sfx>名字|轻</sfx> 或 <sfx>名字|重</sfx>；一条回复一般 0～4 个，一句一行，不要写进台词标签里面。',
-    '· 名字里带「抽插 / 插入 / 拔出 / 射精 / 深喉 / 口爆 / 吮吸 / 打桩 / 指交 / 手淫 / 粘液 / 体内」的是亲密场景的声音：只在相应情节里写，普通场面不要用，拿不准就不写。',
-    '· 名字从下面的列表里选：',
-    '  氛围音：{{氛围音}}',
-    '  音效：{{音效}}',
-    '· 名字的意思（拿不准用哪个就先看这里）：{{说明}}',
-  ].join('\n');
-  const BGM_RULE_TEXT = [
-    '在正文最开头单独一行写 <bgm>歌名 - 歌手</bgm>，歌名和歌手写原文（方便搜到）。场景和情绪没变时不写，继续放上一首。',
-  ].join('\n');
-  /** 面板「音效规则」编辑框里显示/恢复的那一份（占位符保留原样） */
-  const defaultSoundRule = () => SOUND_RULE_TEXT;
-
-  /** 音效包 / 音效库里写的说明，压成一行「名字=说明；…」（太长就截断，别把上下文吃光） */
-  const NOTES_MAX = 520;
-  function notesText(names) {
-    const notes = names?.notes || {};
-    const parts = [];
-    let len = 0;
-    for (const [name, text] of Object.entries(notes)) {
-      const one = name + '＝' + String(text).replace(/\s+/g, ' ').slice(0, 60);
-      if (len + one.length > NOTES_MAX) break;
-      parts.push(one);
-      len += one.length + 1;
-    }
-    return parts.join('；');
-  }
-
-  /** 把 {{氛围音}} / {{音效}} / {{说明}} 换成音效库里真实的名字（一个名字都没有时，连标题行一起删掉） */
-  function fillSoundRule(names) {
-    const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
-    return SOUND_RULE_TEXT.split('\n').map(line => {
-      if (line.includes('{{氛围音}}')) return amb ? line.replace('{{氛围音}}', amb) : '';
-      if (line.includes('{{音效}}')) return sfx ? line.replace('{{音效}}', sfx) : '';
-      if (line.includes('{{说明}}')) { const notes = notesText(names); return notes ? line.replace('{{说明}}', notes) : ''; }
-      if (line.includes('{{名单}}')) {
-        const all = [...(names?.ambience || []), ...(names?.sfx || [])].join('、');
-        if (!all) return '';
-        return line.replace('{{名单}}', all);
-      }
-      if (line.includes('名字从下面的列表里选') && !amb && !sfx) return '';
-      return line;
-    }).filter(line => line !== '').join('\n');
-  }
-  const fillRule = (custom, fallback) => String(custom ?? '').trim() || fallback;
-
-  /** 面板里改过就用面板那份（同样支持 {{氛围音}} / {{音效}} / {{名单}} / {{说明}}），没改过用补丁内置的 */
-  function patchSoundRule(names) {
-    const custom = String(OPTIONS.voiceExtras?.soundRule || '').trim();
-    if (!custom) return fillSoundRule(names);
-    const amb = (names?.ambience || []).join('、'), sfx = (names?.sfx || []).join('、');
-    return custom
-      .replaceAll('{{氛围音}}', amb)
-      .replaceAll('{{音效}}', sfx)
-      .replaceAll('{{名单}}', [...(names?.ambience || []), ...(names?.sfx || [])].join('、'))
-      .replaceAll('{{说明}}', notesText(names))
-      .trim();
-  }
-
-  /* @pure-end */
-
-  let packNames = null;              // 音效名单缓存（拿到就不再取）
-
-  /**
-   * 音效名字：自带包 sounds/pack.json + 自己加的音效（插件存在浏览器 IndexedDB 里）。
-   * 按插件要的形状分成 {sfx, ambience}，只取一次，缓存在 localStorage。
-   * 注意 pack.json 的行在 json.sounds 下面（{format:'st-iphonie-pack', sounds:[{file,name,type}...]}），
-   * 旧版读的是 json.files / json.rows，永远读不到 → 名单空 → 规则里那行「名字从下面的列表里选：」后面什么都没有。
-   */
-  async function soundNames() {
-    if (packNames) return packNames;
-    // 缓存里记着「音效库有多少个声音」：导入 / 删掉声音以后对不上就重算，
-    // 不然导入完音效包，模型还是拿不到新名字（indexedDB 的 count 很便宜，getAll 里带着 30MB 音频）
-    const count = await libraryCount();
-    try {
-      const cached = JSON.parse(top.localStorage.getItem('stipn.soundNames5') || 'null');
-      if (cached && cached.c === count && (cached.sfx?.length || cached.ambience?.length)) {
-        packNames = {sfx: cached.sfx, ambience: cached.ambience, notes: cached.n || {}};
-        return packNames;
-      }
-    } catch { /* 无痕模式 */ }
-    const rows = [];
-    try {
-      const base = findExtensionBase();
-      if (base) {
-        const res = await (originalFetch || top.fetch).call(top, new URL('sounds/pack.json', base).href);
-        if (res.ok) rows.push(...packRowsOf(await res.json(), new URL('sounds/', base).href));
-      }
-    } catch { /* 没有自带包就只用自己的 */ }
-    try { rows.push(...await libraryRows()); } catch { /* 忽略 */ }
-    const out = soundMod?.soundNames?.(rows) || shapeNames(rows);
-    out.notes = notesOf(rows);               // 音效包里写的说明（导入的那批有）
-    if (out?.sfx?.length || out?.ambience?.length) {
-      packNames = out;
-      try { top.localStorage.setItem('stipn.soundNames5', JSON.stringify({c: count, sfx: out.sfx, ambience: out.ambience, n: out.notes})); } catch { /* 忽略 */ }
-    }
-    return out;
-  }
-
-  /** 名字 → 说明（同上，去重后按名字排，最多 60 条） */
-  function notesOf(rows) {
-    const out = {};
-    for (const r of rows || []) {
-      const name = String(r?.name || '').trim(), text = String(r?.describe || '').replace(/\s+/g, ' ').trim();
-      if (name && text && !out[name]) out[name] = text.slice(0, 60);
-    }
-    return Object.fromEntries(Object.entries(out).sort((a, b) => a[0].localeCompare(b[0], 'zh')).slice(0, 60));
-  }
-
-  /** 音效库里现在有几个声音（只 count，不读音频） */
-  function libraryCount() {
-    return new Promise(resolve => {
-      try {
-        const idb = top.indexedDB;
-        if (!idb?.open) return resolve(-1);
-        const req = idb.open('st-iphonie-sounds-v1');
-        req.onupgradeneeded = () => { /* 空库 */ };
-        req.onerror = () => resolve(-1);
-        req.onsuccess = () => {
-          const db = req.result;
-          const done = n => { try { db.close(); } catch { /* 忽略 */ } resolve(n); };
-          try {
-            if (!db.objectStoreNames.contains('docs')) return done(0);
-            const all = db.transaction('docs', 'readonly').objectStore('docs').count();
-            all.onsuccess = () => done(Number(all.result) || 0);
-            all.onerror = () => done(-1);
-          } catch { done(-1); }
-        };
-        setTimeout(() => resolve(-1), 1500);
-      } catch { resolve(-1); }
-    });
-  }
-
-  /** pack.json 的行：优先让插件自己的 packRows 解析，读不懂再自己挑 */
-  function packRowsOf(json, base) {
-    try {
-      const rows = soundMod?.packRows?.(json, base);
-      if (Array.isArray(rows) && rows.length) return rows;
-    } catch { /* 忽略 */ }
-    const list = Array.isArray(json?.sounds) ? json.sounds
-      : Array.isArray(json) ? json
-      : json?.files || json?.rows || [];
-    return (Array.isArray(list) ? list : [])
-      .filter(r => r && typeof r === 'object' && r.name)
-      .map(r => ({name: r.name, type: r.type === 'ambience' ? 'ambience' : 'sfx'}));
-  }
-
-  /** 自己加的音效：插件存在 IndexedDB 的 st-iphonie-sounds-v1 / docs 里，这里只读名字 */
-  function libraryRows() {
-    return new Promise(resolve => {
-      try {
-        const idb = top.indexedDB;
-        if (!idb?.open) return resolve([]);
-        const req = idb.open('st-iphonie-sounds-v1');
-        req.onupgradeneeded = () => { /* 没装过音效包：空库，当没有 */ };
-        req.onerror = () => resolve([]);
-        req.onsuccess = () => {
-          const db = req.result;
-          const done = rows => { try { db.close(); } catch { /* 忽略 */ } resolve(rows); };
-          try {
-            if (!db.objectStoreNames.contains('docs')) return done([]);
-            const all = db.transaction('docs', 'readonly').objectStore('docs').getAll();
-            all.onsuccess = () => done((all.result || [])
-              .filter(r => !r?.kind || r.kind === 'sound')
-              .map(r => ({
-                name: r?.name ?? r?.data?.name,
-                type: r?.type ?? r?.data?.type,
-                describe: String(r?.describe ?? r?.data?.describe ?? ''),
-              })));
-            all.onerror = () => done([]);
-          } catch { done([]); }
-        };
-        setTimeout(() => resolve([]), 2000);
-      } catch { resolve([]); }
-    });
-  }
-
-  /** 名单最多留多少个名字（插件自己那份是 150；导入音效包后会更多，抬到 300） */
-  const NAME_LIMIT = 300;
-
-  /** 拿不到插件模块时，自己按同样的规则整理（去重 + 按拼音排 + 最多 NAME_LIMIT 个） */
-  function shapeNames(rows) {
-    const out = {sfx: [], ambience: []};
-    for (const r of rows || []) {
-      const type = r?.type === 'ambience' ? 'ambience' : 'sfx';
-      if (r?.name && !out[type].includes(r.name)) out[type].push(r.name);
-    }
-    for (const kind of ['sfx', 'ambience']) out[kind] = out[kind].sort((a, b) => a.localeCompare(b, 'zh')).slice(0, NAME_LIMIT);
-    return out;
-  }
-
-  /** 插件自己的规则模块（core/sounds.js、core/music.js）：规则文字直接用它生成的，不自己另写一套 */
-  let soundMod = null, musicMod = null;   // 插件自己的规则模块
-  async function loadCoreRules() {
-    const base = findExtensionBase();
-    if (!base) return;
-    const [s, m] = await Promise.allSettled([import(base + 'core/sounds.js'), import(base + 'core/music.js')]);
-    if (s.status === 'fulfilled') soundMod = s.value;
-    if (m.status === 'fulfilled') musicMod = m.value;
-    if (soundMod?.soundRule || musicMod?.bgmRule) log('已接上插件的音效/配乐规则');
-  }
-
-  /**
-   * 音效规则：插件那份写死在 core/sounds.js 里，设置里改不了；补丁自带一份**覆盖**它。
-   * 这次是单独的一次异步请求，模型不重写正文，只输出「原话 ⇒ 内容」的行：
-   * 跟着台词的接在台词行后面（插件自己会写进正文），旁白的另起一行、原话照抄，
-   * 由补丁写回时拿这句原话回正文里找位置插入（见 52-writeback.js）。
-   */
-  function pluginBgmRule(s) {
-    try {
-      const user = String(liveCtx()?.name1 || '我');
-      const text = musicMod?.bgmRule?.(s.music, {prompts: s.promptRules || {}, recent: [], library: [], user});
-      if (text) return text;
-    } catch { /* 忽略 */ }
-    return fillRule('', BGM_RULE_TEXT);
-  }
-
-  /** 这次配音要额外写给模型的两段规则（跟着插件里的开关：正文音效 / 背景音乐） */
-  /** 上一次 extrasRules 为什么加 / 为什么没加（抓配音请求里原样显示） */
-  let extrasNote = '';
-
-  function extrasRules(names) {
-    const s = ttsSettings() || {};
-    // 这层楼正文里已经有标签了（内联模式写过了）就不再补，免得写两遍
-    const body = String(liveCtx()?.chat?.[voiceFloor()]?.mes ?? '');
-    const soundsOn = s.sounds?.enabled === true;
-    const bgmOn = !!s.music?.bgm && s.music.bgm !== 'off';
-    const hasSoundTag = /<(?:sfx|ambience)\b/i.test(body);
-    const hasBgmTag = /<bgm\b/i.test(body);
-    const wantSounds = OPTIONS.voiceExtras?.sounds !== false && soundsOn && !hasSoundTag;
-    const wantBgm = OPTIONS.voiceExtras?.bgm !== false && bgmOn && !hasBgmTag;
-    const notes = [];
-    if (!wantSounds) notes.push(OPTIONS.voiceExtras?.sounds === false ? '音效：补丁面板里的开关关了'
-      : !soundsOn ? '音效：扩展里的「音效」没开'
-      : '音效：这层楼正文已经有音效标签，不再补');
-    if (!wantBgm) notes.push(OPTIONS.voiceExtras?.bgm === false ? '配乐：补丁面板里的开关关了'
-      : !bgmOn ? '配乐：扩展里的背景音乐设成了「关闭」'
-      : '配乐：这层楼正文已经有配乐标签，不再补');
-    if (!wantSounds && !wantBgm) { extrasNote = notes.join('；'); return ''; }
-    const ok = [wantSounds && '音效', wantBgm && '配乐'].filter(Boolean).join(' + ');
-    const nameCount = wantSounds ? '音效名单 ' + ((names?.sfx?.length || 0) + (names?.ambience?.length || 0)) + ' 个' : '';
-    extrasNote = '这次补的是 ' + ok + '（' + [nameCount, ...notes.filter(Boolean)].filter(Boolean).join('；') + '）';
-    const out = ['【另外两件事：只写标签，不写正文】', '每个标签都写成「原话 ⇒ 内容」：跟着台词的接在那行台词后面，旁白的另起一行、原话照抄正文；不重复、不改写台词行。哪一节没有内容就整节不写，不要写「无」或占位词。'];
-    if (wantSounds) out.push('', patchSoundRule(names));
-    if (wantBgm) out.push('', pluginBgmRule(s));
-    return out.filter(Boolean).join('\n');
-  }
-
-/* ------------------------------------------------------------------ *
- * ⑦-2 音效写回：等插件把台词写进楼层 → 把音效/配乐标签插进去
- *    只认一个事实：这次配音的台词已经出现在某层楼的正文里（楼层就是这么认的，
- *    不猜、不等插件回调、不盯 DOM）。15 秒还找不到就放弃并说明原因。
- * ------------------------------------------------------------------ */
+  /** 抓包框开着时，把补丁自己的结论追加到底部 */
   let extrasTrace = [];
-
-  /** 把这次写回的过程追加到页面底部的抓包框里（开着抓包时才有） */
   function appendCatchTrace() {
     try {
       const box = doc.getElementById('stipn-catch');
       if (!box?.__paint) return;
-      const block = extrasTrace.length ? '\n\n【写回结果】\n' + extrasTrace.join('\n') : '';
-      const strip = t => String(t || '').replace(/\n\n【写回结果】[\s\S]*$/, '');
+      const block = extrasTrace.length ? '\n\n【补丁记录】\n' + extrasTrace.join('\n') : '';
+      const strip = t => String(t || '').replace(/\n\n【补丁记录】[\s\S]*$/, '');
       box.__text = strip(box.__text) + block;
       box.__alt = strip(box.__alt) + block;
       if (!box.__only) box.__paint();
     } catch { /* 忽略 */ }
-  }
-
-  /** 规则里要看“这层楼正文有没有标签”时用的楼层：最近的角色回复 */
-  function voiceFloor() {
-    const chat = liveCtx()?.chat || [];
-    const isReply = i => !!chat[i] && !chat[i].is_user && !chat[i].is_system;
-    if (Number.isFinite(lastMesid) && lastMesid >= 0 && isReply(lastMesid)) return lastMesid;
-    for (let i = chat.length - 1; i >= 0; i--) if (isReply(i)) return i;
-    return -1;
-  }
-
-  /** 插件的显示开关：音效 / 背景音乐 / 隐藏正文声波，任何一个关着，标签写进正文也不会显示 */
-  function renderSwitches() {
-    const s = ttsSettings() || {};
-    return {
-      sounds: s.sounds?.enabled === true,
-      bgm: !!s.music?.bgm && s.music.bgm !== 'off',
-      hidden: s.general?.hideStoryWaves === true,
-    };
-  }
-
-  /**
-   * 这一条台词算不算“这层楼已经写上了”：正文里出现配音行、或者出现它的原话，都算。
-   * 只比配音行太脆：插件可能改写引号、去掉尾巴的标点，甚至只写了一半。
-   */
-  function rowIn(text, row) {
-    const voiced = String(row?.voiced || '').trim();
-    const said = String(row?.said || '').trim();
-    if (!voiced && !said) return true;            // 没有内容的行不构成条件
-    if (voiced && text.includes(voiced)) return true;
-    const plain = normText(text);
-    if (voiced && normText(voiced) && plain.includes(normText(voiced))) return true;
-    if (said && normText(said).length >= 2 && plain.includes(normText(said))) return true;
-    return false;
-  }
-
-  /**
-   * 这次配音落到哪层楼：
-   *   ① 点过这层的工具按钮 → 先看那一层（正文变了、还对得上台词才算写完）
-   *   ② 没点过、或者那层没变 → 哪层楼的正文变了就是哪层
-   * 认错楼层是以前最大的毛病（在别层随手点一下就当成“选了那层”），
-   * 所以①只是优先，真正确认还得靠“正文变了 + 台词对得上”。
-   */
-  const WAIT_MS = 15000;
-  function waitFloor(job, started) {
-    const chat = liveCtx()?.chat || [];
-    const t = extrasTarget;
-    const all = Array.isArray(t?.all) ? t.all : [];
-    let floor = -1, why = '不知道这次配音是哪一层';
-    const looksVoiced = text => !job.rows.length || job.rows.some(r => rowIn(text, r));
-    const changed = i => {
-      const m = chat[i];
-      return !!m && !m.is_user && !m.is_system && String(m.mes ?? '') !== String(all[i] ?? '');
-    };
-    // 排查用：把"哪层楼真的变了"记下来（只有开着抓包时才看得见）
-    if (!job.seen) job.seen = new Set();
-    for (let i = 0; i < chat.length; i++) {
-      if (!changed(i) || job.seen.has(i)) continue;
-      job.seen.add(i);
-      extrasTrace.push(`第 ${i + 1} 楼变了：${String(all[i] ?? '').length} → ${String(chat[i]?.mes ?? '').length} 字`);
-      appendCatchTrace();
-    }
-    if (t?.floor >= 0 && changed(t.floor)) {
-      const text = String(chat[t.floor].mes ?? '');
-      if (looksVoiced(text)) floor = t.floor;
-      else why = `第 ${t.floor + 1} 层变了，但对不上这次配音的台词（可能被别的操作改了）`;
-    }
-    if (floor < 0 && all.length) {
-      for (let i = chat.length - 1; i >= 0; i--) {
-        if (!changed(i)) continue;
-        if (looksVoiced(String(chat[i].mes ?? ''))) { floor = i; break; }
-      }
-      if (floor < 0 && why === '不知道这次配音是哪一层') why = '没有哪层楼的正文变了';
-    }
-    if (floor >= 0) {
-      extrasTrace.push(`写到第 ${floor + 1} 楼`); appendCatchTrace();
-      writeExtras(job, floor);
-      return;
-    }
-    if (Date.now() - started >= WAIT_MS) {
-      extrasTrace.push(`等了 ${WAIT_MS / 1000} 秒：${why}，这次不写`);
-      extrasTrace.push(`现在各层长度：${chat.map((m, i) => `${i + 1}:${String(m?.mes ?? '').length}`).join(' ')}`);
-      extrasTrace.push(`台词行 ${job.rows.length} 条；点过的楼层：${t?.floor >= 0 ? t.floor + 1 : '无'}`);
-      appendCatchTrace();
-      notice(job.summary + ` · 没写进去（${why}）`);
-      return;
-    }
-    setTimeout(() => waitFloor(job, started), 400);
-  }
-
-  function maybeExtras(answer) {
-    const {rows, sounds, bgm} = readExtras(answer);
-    extrasTrace = [`解析：台词行 ${rows.length} 条，音效 ${sounds.length} 个，配乐 ${bgm ? 1 : 0}`];
-    const sw = renderSwitches();
-    extrasTrace.push(`插件开关：音效${sw.sounds ? '开' : '关'}，背景音乐${sw.bgm ? '开' : '关'}，隐藏正文声波${sw.hidden ? '开' : '关'}`);
-    if (sw.hidden) extrasTrace.push('⚠ 插件里「隐藏正文声波」开着：音效和配乐写了也不会显示');
-    else if (!sw.sounds && !sw.bgm) extrasTrace.push('⚠ 插件里音效和背景音乐都关着：写了也不会显示');
-    else if (sounds.length && !sw.sounds) extrasTrace.push('⚠ 插件里音效关着：音效标签写了也不会显示');
-    else if (bgm && !sw.bgm) extrasTrace.push('⚠ 插件里背景音乐关着：配乐标签写了也不会显示');
-    if (!sounds.length && !bgm) {
-      extrasTrace.push('没有可写的标签');
-      appendCatchTrace();
-      notice(`${rows.length} 台词 · 0 音效`);
-      return;
-    }
-    const summary = `${rows.length} 台词 · ${sounds.length} 音效${bgm ? ' · 1 配乐' : ''}`;
-    // 排查用：请求这一刻每层楼多长、当时点过哪层（只有开着抓包时才看得见）
-    const snapAll = Array.isArray(extrasTarget?.all) ? extrasTarget.all : [];
-    extrasTrace.push(`请求时快照：${snapAll.map((t, i) => `${i + 1}:${String(t ?? '').length}`).join(' ') || '（没有）'}`);
-    extrasTrace.push(`点过的楼层：${extrasTarget?.floor >= 0 ? extrasTarget.floor + 1 : '无'}`);
-    extrasTrace.push(`标签：${summary}`);
-    appendCatchTrace();
-    waitFloor({rows, sounds, bgm, summary}, Date.now());
-  }
-
-  function writeExtras(job, floor) {
-    try {
-      const c = liveCtx(), m = c?.chat?.[floor];
-      if (!m) { extrasTrace.push(`第 ${floor + 1} 楼不存在，放弃`); appendCatchTrace(); return; }
-      // 绝不往 user / 系统楼层写：转述局面下两边文字一样，认错就会写错地方
-      if (m.is_user || m.is_system) { extrasTrace.push('目标楼层是 user 消息，放弃写入'); appendCatchTrace(); return; }
-      const plan = planExtras(m.mes, job);
-      if (!plan.added) {
-        extrasTrace.push(`第 ${floor + 1} 楼：正文里已经有这些标签（${plan.skipped} 个），不用再写`);
-        appendCatchTrace();
-        notice(job.summary + ' · 正文里已经有了');
-        return;
-      }
-      m.mes = plan.text;
-      if (Array.isArray(m.swipes) && m.swipe_id != null) m.swipes[m.swipe_id] = plan.text;
-      try { c.updateMessageBlock?.(floor, m); } catch (e) { warn('重画楼层', e); }
-      try { Promise.resolve(c.saveChat?.()).catch(e => warn('保存聊天', e, {toast: true})); } catch (e) { warn('保存聊天', e); }
-      extrasTrace.push(`第 ${floor + 1} 楼：新增 ${plan.added} 个标签，正文里已有 ${plan.skipped} 个`);
-      appendCatchTrace();
-      notice(job.summary + ` · 已写回 ${plan.added}`);
-    } catch (e) { warn('写回标签', e, {toast: true}); }
   }
 
   /* ------------------------------------------------------------------ *
@@ -1609,20 +1011,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
       if (prompt !== json.prompt) { json.prompt = prompt.replace(/\n{3,}/g, '\n\n').trim(); changed = true; }
     }
     return changed ? JSON.stringify(json) : null;
-  }
-
-  /** 把补的规则接到这次请求最后一条 user 消息后面；改不了就返回 null（按原样发） */
-  function injectExtras(body, rules) {
-    try {
-      if (typeof body !== 'string') return null;
-      const json = JSON.parse(body);
-      const messages = Array.isArray(json?.messages) ? json.messages : null;
-      if (!messages?.length) return null;
-      const last = [...messages].reverse().find(m => m?.role === 'user') || messages[messages.length - 1];
-      if (typeof last?.content !== 'string') return null;
-      last.content += '\n\n' + rules;
-      return JSON.stringify(json);
-    } catch { return null; }
   }
 
   /** 内容变长了，Content-Length 如果有就跟着改 */
@@ -1772,9 +1160,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     {tab:'隐藏楼层', path:'hiddenVoice.enabled', label:'补丁接管隐藏楼', type:'switch', hint:"不接管的话：隐藏楼的标签原样显示，也不能生成配音"},
     {tab:'隐藏楼层', path:'hiddenVoice.write', label:'允许生成配音', type:'switch', parent:'hiddenVoice.enabled', hint:"点配音时临时取消隐藏，写完自动改回；中途关页面下次打开补回"},
     {tab:'隐藏楼层', path:'hiddenVoice.render', label:'重画楼里的标签', type:'switch', parent:'hiddenVoice.enabled', hint:"把隐藏楼里的台词/音效/配乐标签重画成按钮，不存盘、模型看不到"},
-    {tab:'注入', path:'voiceExtras.sounds', label:'配音时补音效', type:'switch', need:'sounds', hint:'手动配音那一次请求里加音效规则，写回的 <sfx>/<ambience> 插在对应台词后面'},
-    {tab:'注入', path:'voiceExtras.soundRule', label:'音效规则文本', type:'text', rows:12, parent:'voiceExtras.sounds', hint:'补丁注入给模型的音效规则。点开可以改，空着＝用补丁内置那份；支持 {{氛围音}} {{音效}} {{名单}} {{说明}} 四个占位符，会被替换成音效库里的真实名字和它们的说明'},
-    {tab:'注入', path:'voiceExtras.bgm', label:'配音时补配乐', type:'switch', need:'bgm', hint:'手动配音那一次请求里加配乐规则，写回的 <bgm> 放正文最前面'},
     {tab:'注入', path:'storyPrompt.strip', label:'正文不写音效配乐', type:'switch', hint:'把插件塞进正文请求的音效、配乐、台词规则剪掉，标签只从手动配音那一次出'},
     {tab:'注入', path:'storyPrompt.all', label:'连别的规则一起剪', type:'switch', parent:'storyPrompt.strip', hint:'连记忆、人设、知情范围、防截断也一起剪，正文会明显变差'},
     {tab:'音乐', path:'defaultSource.enabled', label:'自动添加音源', type:'switch', hint:"设置 → 音乐里缺音源时，自动加落月API（QQ音乐）和 GD 音乐台（网易云 / JOOX），刷新一次可见"},
@@ -1785,6 +1170,9 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   ];
   const PANEL_CSS_ID = 'stipn-panel-css';
   let panelApp = null, panelBox = null, vueLoading = null;
+
+  /** 音效规则文本框已随 ⑦ 一起删掉（插件 1.0.75 自己会写 BGM/音效）；留个空实现给旧代码路径用 */
+  const defaultSoundRule = () => '';
 
   const getPath = (obj, p) => p.split('.').reduce((o, k) => o?.[k], obj);
   const setPath = (obj, p, v) => {
@@ -1836,7 +1224,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
         for (const el of doc.body?.children || []) if (el.classList?.contains('sttts-context-menu')) cleanMenu(el);
       }
       if (path === 'captureVoice' && !OPTIONS.captureVoice) closeCatch();
-      if (path === 'captureVoice' || String(path).startsWith('storyPrompt') || String(path).startsWith('voiceExtras')) refreshFetchHook();
+      if (path === 'captureVoice' || String(path).startsWith('storyPrompt')) refreshFetchHook();
       if (String(path).startsWith('defaultSource')) seedMusicSource();
     } catch { /* 忽略 */ }
   }
@@ -2087,9 +1475,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           const S = ttsSettings() || {};
           const voiceOn = S.general?.voiceEnabled !== false;
           const mode = S.general?.voiceMode || 'inline';
-          const pluginSounds = S.sounds?.enabled === true;
-          const pluginBgm = !!(S.music?.bgm && S.music.bgm !== 'off');
-          const lines = [], warns = [];
+                          const lines = [], warns = [];
           const pct = Math.round((Number(this.state['waves.scale']) || 1) * 100);
           const color = this.state['waves.color'] || '';
 
@@ -2113,11 +1499,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
             ? `写故事那一次请求里，音效、配乐、台词规则都会被剪掉，正文里不会出现任何标签${all ? '；连记忆、人设、知情范围、防截断也一起剪了，正文质量会明显掉' : ''}`
             : '写故事那一次请求保持插件原样，模型会在写正文时顺手写标签');
           const extras = [];
-          if (on('voiceExtras.sounds') && pluginSounds) extras.push('音效');
-          if (on('voiceExtras.bgm') && pluginBgm) extras.push('配乐');
-          lines.push(extras.length
-            ? `手动配音（点整楼生成语音 / 重新标注台词）时会顺带补上${extras.join('和')}，回来的标签自动插进正文`
-            : '手动配音只会出台词标签，不会补音效或配乐');
+          lines.push('手动配音只出台词标签；BGM 和音效请用插件自己的「手动配音时一并标注 BGM 与音效」');
 
           // 音乐
           lines.push(on('defaultSource.enabled')
@@ -2133,9 +1515,6 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
           // 需要提醒的冲突
           if (!voiceOn) warns.push('插件的「正文语音」是关的：声波、配音、写回都不会发生');
           if (strip && voiceOn && mode === 'inline') warns.push('插件现在是「正文里顺手写」，但正文请求的台词规则被剪掉了：正文不会有台词标签，只能靠手动配音补');
-          if (on('voiceExtras.sounds') && !pluginSounds) warns.push('「配音时补音效」开着，但插件的「正文音效」是关的，实际不会补');
-          if (on('voiceExtras.bgm') && !pluginBgm) warns.push('「配音时补配乐」开着，但插件的「背景音乐」是关的，实际不会补');
-          if (strip && voiceOn && !on('voiceExtras.sounds') && !on('voiceExtras.bgm')) warns.push('正文不写标签、配音也不补：整条链上不会有任何标签');
           if (on('hiddenVoice.enabled') && !on('hiddenVoice.write')) warns.push('隐藏楼能看见标签，但配不了音（「允许生成配音」关着）');
           return {lines, warns};
         },
@@ -2311,12 +1690,12 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
     watchMenus();
     installHiddenVoice();
     installFetchHook();
-    installFloorWatch();
+
     const seeded = seedMusicSource(false);
     seedLive();
     if (seeded > 0) setTimeout(() => { try { top.toastr?.info?.(`已加入 ${seeded} 条默认音源（落月API / GD音乐台），刷新一次页面出现在「设置 → 音乐」`, '小手机·补丁', {timeOut: 8000}); } catch { /* 忽略 */ } }, 1200);
     setTimeout(() => { if (seedMusicSource(false) !== 0) seedLive(); }, 4000);   // 插件设置可能还没加载好，再试一次
-    loadCoreRules();
+
     mountWand();
     let tries = 0;
     const boot = () => {
@@ -2362,7 +1741,7 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   // 热更新：同一页面里重新执行这份脚本时，先把上一版停掉，免得监听和样式叠在一起
   try { top.__stiphoniePatch?.stop?.(); } catch { /* 旧版没有 stop 也没关系 */ }
 
-  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, addGdSource, openPanel, resetPanel, hotUpdate, soundNames, findExtensionBase, soundModules: () => ({soundMod: !!soundMod, musicMod: !!musicMod}) };
+  top.__stiphoniePatch = { version: VERSION, options: OPTIONS, pass, start, stop, diagnose, addGdSource, openPanel, resetPanel, hotUpdate, findExtensionBase };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

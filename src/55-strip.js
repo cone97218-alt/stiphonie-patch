@@ -61,20 +61,6 @@
     return changed ? JSON.stringify(json) : null;
   }
 
-  /** 把补的规则接到这次请求最后一条 user 消息后面；改不了就返回 null（按原样发） */
-  function injectExtras(body, rules) {
-    try {
-      if (typeof body !== 'string') return null;
-      const json = JSON.parse(body);
-      const messages = Array.isArray(json?.messages) ? json.messages : null;
-      if (!messages?.length) return null;
-      const last = [...messages].reverse().find(m => m?.role === 'user') || messages[messages.length - 1];
-      if (typeof last?.content !== 'string') return null;
-      last.content += '\n\n' + rules;
-      return JSON.stringify(json);
-    } catch { return null; }
-  }
-
   /** 内容变长了，Content-Length 如果有就跟着改 */
   function withLength(headers, body) {
     try {
