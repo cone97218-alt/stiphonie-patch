@@ -1,17 +1,19 @@
-  /* ------------------------------------------------------------------ *
-   * ① 声波外观（CSS）
-   * ------------------------------------------------------------------ */
-  function wavesCSS() {
-    const w = OPTIONS.waves;
-    const gap = num(3 * w.scale), barW = num(2.5 * w.scale);
-    const waveW = num(5 * barW + 4 * gap);
-    const heights = [9, 15, 20, 13, 7].map(h => px(h));
-    const delay = i => num(i * w.staggerMs) + 'ms';
-    const dotW = num(4 * w.scale);
-    const lineW = num(16 * w.scale), lineH = Math.max(0.9, num(2 * w.scale));
-    const slack = num(Math.max(0.5, 0.9 * w.scale));
+/* ------------------------------------------------------------------ *
+ * ① 声波外观（CSS）
+ * ------------------------------------------------------------------ */
+import {OPTIONS, doc, num, px, raw, liveCtx, CSS_ID} from './shared.js';
 
-    return `
+export function wavesCSS() {
+  const w = OPTIONS.waves;
+  const gap = num(3 * w.scale), barW = num(2.5 * w.scale);
+  const waveW = num(5 * barW + 4 * gap);
+  const heights = [9, 15, 20, 13, 7].map(h => px(h));
+  const delay = i => num(i * w.staggerMs) + 'ms';
+  const dotW = num(4 * w.scale);
+  const lineW = num(16 * w.scale), lineH = Math.max(0.9, num(2 * w.scale));
+  const slack = num(Math.max(0.5, 0.9 * w.scale));
+
+  return `
 /* ===== ① 正文声波：${Math.round(w.scale * 100)}% 大小 + 平滑起伏 ===== */
 #chat#chat [data-sttts-wave]{width:${waveW}px;height:${px(20)};gap:${gap}px;position:relative}
 #chat#chat [data-sttts-bar]{
@@ -45,13 +47,13 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   #chat#chat [data-sttts-bar]{transition:none!important}
 }
 `;
-  }
+}
 
-  /* ④ 收进「更多」以后，图标按原生尺寸缩一点 */
-  function toolsCSS() {
-    if (!OPTIONS.tools.enabled) return '';
-    const size = Math.round(20 * OPTIONS.tools.iconScale);
-    return `
+/* ④ 收进「更多」以后，图标按原生尺寸缩一点 */
+export function toolsCSS() {
+  if (!OPTIONS.tools.enabled) return '';
+  const size = Math.round(20 * OPTIONS.tools.iconScale);
+  return `
 /* ===== ④ 小手机工具：放进酒馆的「⋯ 更多」里 ===== */
 #chat#chat .mes_buttons .stipn-in-extra{
   width:auto;height:auto;min-height:0;margin:0;padding:2px;background:none;border:0;
@@ -61,28 +63,28 @@ ${w.playedLine ? `#chat#chat [data-sttts-state="played"] [data-sttts-wave]::afte
   width:${size}px!important;height:${size}px!important;min-width:${size}px!important;
 }
 `;
-  }
+}
 
-  function injectCSS() {
-    if (!doc.head) return false;                 // head 还没解析出来：等 boot 里再试
-    let style = doc.getElementById(CSS_ID);
-    if (!style) {
-      style = doc.createElement('style');
-      style.id = CSS_ID;
-      doc.head.appendChild(style);
-    }
-    style.textContent = (OPTIONS.waves.enabled ? wavesCSS() : '') + toolsCSS();
-    return true;
+export function injectCSS() {
+  if (!doc.head) return false;                 // head 还没解析出来：等 boot 里再试
+  let style = doc.getElementById(CSS_ID);
+  if (!style) {
+    style = doc.createElement('style');
+    style.id = CSS_ID;
+    doc.head.appendChild(style);
   }
+  style.textContent = (OPTIONS.waves.enabled ? wavesCSS() : '') + toolsCSS();
+  return true;
+}
 
-  function removeCSS() { doc.getElementById(CSS_ID)?.remove(); }
+export function removeCSS() { doc.getElementById(CSS_ID)?.remove(); }
 
-  /* ------------------------------------------------------------------ *
-   * 取这一层的原始正文（和插件渲染时读的是同一份）
-   * ------------------------------------------------------------------ */
-  function rawOf(mes) {
-    const id = Number(mes.getAttribute('mesid'));
-    const m = liveCtx()?.chat?.[id];
-    if (!m) return '';
-    return String(m.extra?.display_text ?? m.mes ?? '');
-  }
+/* ------------------------------------------------------------------ *
+ * 取这一层的原始正文（和插件渲染时读的是同一份）
+ * ------------------------------------------------------------------ */
+export function rawOf(mes) {
+  const id = Number(mes.getAttribute('mesid'));
+  const m = liveCtx()?.chat?.[id];
+  if (!m) return '';
+  return String(m.extra?.display_text ?? m.mes ?? '');
+}

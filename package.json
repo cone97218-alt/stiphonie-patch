@@ -1,0 +1,16 @@
+{
+  "name": "stiphonie-patch",
+  "private": true,
+  "version": "1.22.0",
+  "description": "小手机（ST-iPhonie）补丁：酒馆助手脚本，单文件交付",
+  "scripts": {
+    "build": "vite build && node build.js",
+    "check": "node build.js --check",
+    "watch": "vite build --watch"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.4",
+    "vite": "^6.3.5",
+    "vue": "^3.5.13"
+  }
+}

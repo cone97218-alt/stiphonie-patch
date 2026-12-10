@@ -154,7 +154,8 @@ GD 前缀 `https://music-api.gdstudio.xyz/api.php?`，歌词 `types=lyric&source
 
 ## ⑨ 控制面板
 
-酒馆右上角的**魔法棒菜单 →「手机补丁」**打开。Vue 3 面板（第一次打开时才从 CDN 拉 Vue，平时不加载）。
+酒馆右上角的**魔法棒菜单 →「手机补丁」**打开。Vue 3 单文件组件写的面板（Vue 已经打进脚本里，
+不再从 CDN 现拉，断网也能开）。
 
 | Tab | 里有什么 |
 |---|---|
@@ -246,44 +247,54 @@ window.addEventListener('st-iphoni:voice-changed', e => e.detail.mesIds);
 
 ## 代码结构与自测
 
-**源码在 `src/`，产物在 `dist/`。** 补丁是酒馆助手从一个地址整段拉下来执行的，所以交付物必须是一个文件；
-源码分模块，用 `node build.js` 拼起来：
+**源码在 `src/`，产物在 `dist/`。** 补丁是酒馆助手从一个地址整段拉下来执行的，所以交付物必须是一个文件。
+源码是 **Vite + Vue 3 工程**：面板用单文件组件（SFC）写，DOM 补丁保持原生 ES 模块——它们改的是酒馆
+自己的 DOM 和网络请求，套组件反而容易和插件打架。
 
 ```
 src/
-  00-head.js      文件头 + OPTIONS + 共用小工具（TAG / log / warn / liveCtx）
-  10-waves.js     ① 声波外观
-  20-tools.js     ④ 工具按钮搬家
-  25-menu.js      ④-2 菜单屏蔽
-  30-hidden.js    ④-3 隐藏楼层
-  40-capture.js   ⑤ 抓配音请求
-  50-extras.js    ⑨-0 小工具：findExtensionBase() + 抓包追加
-  60-sources.js   ⑧ 默认音源
-  70-panel.js     ⑨ 控制面板
-  80-public.js    ⑥ 公开接口
-  90-boot.js      启动 / 停止 / 热更新
+  entry.js          启动 / 停止 / 热更新入口（Vite 入口）
+  core/
+    shared.js       OPTIONS + 共用小工具（TAG / log / warn / liveCtx / 抓包追加）
+    waves.js        ① 声波外观
+    tools.js        ④ 工具按钮搬家
+    menu.js         ④-2 菜单屏蔽
+    hidden.js       ④-3 隐藏楼层 + 楼层脏集合 / 观察器
+    capture.js      ⑤ 抓配音请求
+    extras.js       findExtensionBase()
+    sources.js      ⑧ 默认音源
+  panel/
+    Panel.vue       ⑨ 面板外壳（头部 / Tab / 底部）
+    PanelRow.vue    一行开关 / 滑杆 / 颜色 / 按钮
+    PanelSummary.vue「现状」总结
+    AskDialog.vue   和面板同风格的确认框
+    schema.js       面板项、默认值、localStorage
+    after.js        改完某项之后的即时重绘
+    ui.js           面板 CSS + 主题取色 + askDialog
+    index.js        魔法棒入口、打开/关闭、手动热更新
 ```
 
 规则：
 
-- 各模块**共用同一个作用域**（拼在一个 `{ }` 里），顺序就是文件名顺序；
-- 跨模块共享的东西在 `00-head.js` 声明；
-- 新增模块用两位数前缀命名（例如 `45-xxx.js`），排在哪就插在哪；
-- **改完 `src/` 一定要 `node build.js`**，`node build.js --check` 只检查不写。
+- 构建：`npm run build`（= `vite build` + `node build.js` 自检）；`npm run check` 只自检。
+- 产物仍然只有一个文件：`dist/stiphonie-patch.js`，Vue 已打包进去，paste 安装 / 热更新 / 镜像都不变。
+- **改完 `src/` 一定要重新构建**，别手改 `dist/`。
+- `build.js` 会检查：产物开头的 banner（含 `stiphonie-patch vX.Y.Z` 和 `ST-iPhonie`，loader 与热更新靠它认版本）、
+  `__stiphoniePatch` 挂载和对外方法、`src/core/shared.js` 的 `VERSION` 与 `version.json` 是否一致、
+  能不能被 `new Function` 解析；`--check` 还会报「源码比产物新」。
+- 压缩是 esbuild 生产压缩：源码可读性在 `src/`，`dist/` 只保证能跑。
+- **报错不静默**：能失败的地方走 `warn()`（控制台 + 抓包框），关键路径还会弹一次提示
+  （同一处 30 秒内只弹一次）。
 
-`build.js` 会自检四件事：版本号写没写、能不能解析、有没有漏掉 `top.__stiphoniePatch` 挂载、
-以及 `VERSION` 和 `version.json` 是否一致（两边忘改一边会直接构建失败）。
+自测（都在 `demo/`，需要无头 Edge）：
 
-- 纯函数区（`@pure-begin` ~ `@pure-end`）已随 ⑦ 一起删掉。
-- **报错不静默**：能失败的地方走 `warn()`（控制台 + 抓包框），写回/保存这类关键路径还会弹一次提示
-  （同一处 30 秒内只弹一次）。写回过程的分步结果都在抓包的【写回结果】里。
-
-自测分三层（都在 `demo/`）：
-
-| 脚本 | 跑法 | 覆盖 |
-|---|---|---|
-| `*-test.js` | `node extras-row-test.js` 等，需无头 Edge | 真 DOM + 真 fetch：写回落到哪层楼、转述局面、面板交互、抓包内容 |
-| `undefined-check.js` | `node undefined-check.js` | 静态检查「被调用但没有定义」的名字（`queueRender` 那类幽灵调用） |
+| 脚本 | 覆盖 |
+|---|---|
+| `panel-test.js` / `summary-test.js` / `panel-dep-test.js` | 面板打开、切 Tab、开关即时生效并存本地、主题透明时的底色 |
+| `catch-test.js` / `catch-off-test.js` | 抓配音请求的内容、只看重点、关掉抓取 |
+| `hidden-test.js` / `hidden-tags-test.js` | 隐藏楼层的临时取消隐藏与重画 |
+| `music-source-test.js` | 默认音源的写入与数量 |
+| `hotupdate-test.js` | 热更新挑最新、CDN 未同步时的提示 |
 
 ## 性能笔记
 

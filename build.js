@@ -1,78 +1,66 @@
 #!/usr/bin/env node
-// 构建：src/*.js（按文件名排序）拼成 dist/stiphonie-patch.js
-// 交付物永远是一个文件，粘贴安装 / 热更新 / 镜像都不变。
+// 构建自检：vite build 之后跑一遍，确认产物没坏。
+//   npm run build      = vite build && node build.js
+//   npm run check      = node build.js --check（只检查，不写）
 //
-//   node build.js            构建
-//   node build.js --check    只检查，不写文件（看会不会有变化）
+// 为什么不再自己拼文件：源码是 Vue SFC + ES 模块，交给 Vite 打包；
+// 这个脚本只负责“交付物仍然是一个能直接粘进酒馆的文件”的验收。
 const fs = require('fs');
 const path = require('path');
 
 const root = __dirname;
-const srcDir = path.join(root, 'src');
-const out = path.join(root, 'dist', 'stiphonie-patch.js');
+const distFile = path.join(root, 'dist', 'stiphonie-patch.js');
 const checkOnly = process.argv.includes('--check');
-
-const files = fs.readdirSync(srcDir).filter(f => /^\d\d-.+\.js$/.test(f)).sort();
-if (!files.length) { console.error('src/ 里没有模块文件'); process.exit(1); }
-
-const parts = [];
-let total = 0;
-for (const f of files) {
-  // 只去掉文件末尾那个换行，模块之间的空行原样保留（否则章节之间会挤在一起）
-  const text = fs.readFileSync(path.join(srcDir, f), 'utf8').replace(/\n$/, '');
-  parts.push(text);
-  total += text.length;
-  console.log(String(text.split('\n').length).padStart(5), '行 ', String(text.length).padStart(7), '字节 ', f);
-}
-const code = parts.join('\n\n') + '\n';
-
-// ---- 自检：别把半成品提交上去 ----
 const problems = [];
-if (!code.includes('const VERSION = ')) problems.push('找不到 VERSION');
-if (!code.includes("top.__stiphoniePatch = {")) problems.push('找不到启动挂载 top.__stiphoniePatch');
-if (!/ST-iPhonie/.test(code)) problems.push('找不到 ST-iPhonie 字样（热更新的完整性检查要用）');
-if (!code.trimStart().startsWith('/*')) problems.push('第一个模块应以文件头注释开头');
-// 被调用但没人定义的函数（删模块时最容易踩：1.21.40 就这么起不来）
-// 只查这些跑起来就必用的入口，正则找定义，少写一条就报出来。
-const MUST_DEFINE = ['start', 'stop', 'pass', 'queue', 'observe', 'floorOfMutation', 'markFloor',
-  'findExtensionBase', 'ttsSettings', 'liveCtx', 'installHiddenVoice', 'listenEvents',
-  'mountWand', 'openPanel', 'closePanel', 'loadVue', 'diagnose'];
-const missing = MUST_DEFINE.filter((name) => !new RegExp(`(?:function\\s+${name}\\s*\\(|(?:const|let)\\s+${name}\\s*=)`).test(code));
-if (missing.length) problems.push('这些函数被调用但已经没人定义：' + missing.join('、'));
-// 反过来：这些是从补丁里删掉的东西（公开接口层），谁再调一下就会在运行时炸
-const MUST_NOT_CALL = ['readyFloors', 'installPublicApi', 'restorePublicApi', 'wrapPublicApi',
-  'markVoiceDirty', 'getFloorVoiceState', 'hasFloorVoice', 'textHasVoice', 'plannedVoice'];
-const resurrected = MUST_NOT_CALL.filter((name) => new RegExp(`(?<![\\w$.])${name}\\s*\\(`).test(code));
-if (resurrected.length) problems.push('这些已经删掉的东西还被调用：' + resurrected.join('、'));
-const version = /const VERSION = '([^']+)'/.exec(code)?.[1] || '';
-if (!version) problems.push('版本号为空');
-else {
-  try {
-    const meta = JSON.parse(fs.readFileSync(path.join(root, 'version.json'), 'utf8'));
-    if (meta.version !== version) problems.push(`版本不一致：代码 ${version} / version.json ${meta.version}（记得两边一起改）`);
-  } catch (e) { problems.push('version.json 读不了：' + e.message); }
+
+if (!fs.existsSync(distFile)) {
+  console.error('✗ 还没有产物：先 npm run build');
+  process.exit(1);
+}
+const code = fs.readFileSync(distFile, 'utf8');
+const meta = JSON.parse(fs.readFileSync(path.join(root, 'version.json'), 'utf8'));
+
+// ---- 1. banner：加载器和热更新靠这两行认“这是补丁”、认版本 ----
+// （Vite 的 IIFE 会把 banner 放在工厂函数开头，所以只要求出现在文件前部）
+const head = code.slice(0, 500);
+if (!/\/\*!/.test(head)) problems.push('产物开头没有 banner 注释（vite.config.mjs 的 output.banner）');
+if (!head.includes('ST-iPhonie')) problems.push('产物里没有 ST-iPhonie 字样（loader.js 的完整性检查要用）');
+if (!new RegExp(`stiphonie-patch v${meta.version.replace(/\./g, '\\.')}`).test(head)) {
+  problems.push(`banner 版本和 version.json 不一致（应含 stiphonie-patch v${meta.version}）`);
 }
 
-// 语法检查（能不能当普通脚本解析）
+// ---- 2. 运行时挂载点 + 对外方法 ----
+if (!code.includes('__stiphoniePatch')) problems.push('产物里没有 __stiphoniePatch 挂载');
+for (const name of ['version', 'options', 'pass', 'start', 'stop', 'diagnose', 'openPanel', 'resetPanel', 'hotUpdate']) {
+  if (!new RegExp(`(?:^|[{,\\s"'])${name}(?:["']?\\s*:|=)`).test(code)) problems.push(`产物里找不到对外方法 ${name}`);
+}
+
+// ---- 3. 源码里的版本号也要和对齐 ----
+const sharedSrc = fs.readFileSync(path.join(root, 'src', 'core', 'shared.js'), 'utf8');
+const srcVersion = /export const VERSION\s*=\s*'([^']+)'/.exec(sharedSrc)?.[1] || '';
+if (srcVersion !== meta.version) problems.push(`src/core/shared.js 的 VERSION（${srcVersion || '空'}）和 version.json（${meta.version}）不一致`);
+
+// ---- 4. 能不能被当成普通脚本解析（酒馆助手就是 new Function 跑的） ----
 try { new Function(code); } catch (e) { problems.push('语法错误：' + e.message); }
 
-console.log('\n模块', files.length, '个，合计', total, '字节，产物', code.length, '字节');
+// ---- 5. --check：产物比源码旧就报 ----
+if (checkOnly) {
+  const distTime = fs.statSync(distFile).mtimeMs;
+  const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(d => {
+    const p = path.join(dir, d.name);
+    return d.isDirectory() ? walk(p) : [p];
+  });
+  const stale = walk(path.join(root, 'src'))
+    .concat([path.join(root, 'vite.config.mjs'), path.join(root, 'version.json')])
+    .filter(f => fs.statSync(f).mtimeMs > distTime + 1000);
+  if (stale.length) problems.push('这些源码比产物新，需要重新构建：' + stale.map(f => path.relative(root, f)).join('、'));
+}
 
 if (problems.length) {
-  console.error('\n✗ 构建中止：');
+  console.error('\n✗ 自检没通过：');
   for (const p of problems) console.error('  -', p);
   process.exit(1);
 }
 
-const before = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
-if (before === code) {
-  console.log('产物没有变化（已是最新）');
-  process.exit(0);
-}
-if (checkOnly) {
-  console.error('✗ 产物和源码不一致，需要重新构建（node build.js）');
-  process.exit(1);
-}
-fs.mkdirSync(path.dirname(out), {recursive: true});
-fs.writeFileSync(out, code, 'utf8');
-console.log('已写入 dist/stiphonie-patch.js  v' + version);
+const kb = (code.length / 1024).toFixed(1);
+console.log(`✓ dist/stiphonie-patch.js  v${meta.version}  ${kb} KB（单文件，Vue 已打包）`);

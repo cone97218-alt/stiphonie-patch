@@ -1,9 +1,14 @@
 {
-  "version": "1.21.52",
-  "date": "2026-12-09",
+  "version": "1.22.0",
+  "date": "2026-12-10",
   "requires": "ST-iPhonie 1.0.71+（SillyTavern 1.13.2+）",
   "file": "dist/stiphonie-patch.js",
   "notes": [
+    "改成 Vite + Vue 3 单文件组件工程：控制面板从手写 h() 渲染函数换成 Panel.vue / PanelRow.vue / PanelSummary.vue / AskDialog.vue，Vue 直接打进产物，不再从 CDN 现拉（断网也能开面板）",
+    "DOM 补丁（声波 / 工具按钮 / 隐藏楼层 / 抓配音请求）保持原生 JS：它们改的是酒馆自己的 DOM 和网络请求，套组件反而容易和插件打架；源码按 core/ 与 panel/ 分目录",
+    "构建改为 npm run build（vite build + 自检）；dist/stiphonie-patch.js 仍然是单文件，粘贴安装、loader 热更新、镜像都不变；产物压缩后约 150KB（含 Vue）",
+    "版本号识别改读 banner 的「stiphonie-patch vX.Y.Z」（压缩后 VERSION 常量会被内联）；loader.js 的 ST-iPhonie / __stiphoniePatch 检查照旧",
+    "删掉 ⑦ 留下的死代码：面板里没有 text 类型项，音效规则文本框、大屏编辑、defaultSoundRule 一并移除",
     "删掉 ⑦-0「正文不写音效配乐」整套：三个写入时机（台词/音效/背景音乐）都设成单独请求后，插件自己不往正文请求里塞规则了，这个开关没用",
     "跟着删的：src/55-strip.js 整个文件、正文请求前的规则快照、fetch 钩子里的剪规则分支、面板「注入」整组、debug 里的提示",
     "补丁降到 10 个模块 / 76.4KB；现在只剩：① 声波外观、④ 工具按钮+菜单屏蔽、④-3 隐藏楼层、⑤ 抓配音请求、⑥ 默认音源、⑨ 控制面板",
